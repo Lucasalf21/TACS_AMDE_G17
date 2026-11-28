@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Actual logs written by the tests (compared with scenarios/*.expected.txt)
+target/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tunnel"
+version = "0.1.0"
+description = "Single-lane tunnel controller (TACS 2026/27, Assignment II, Group 17)"
+requires-python = ">=3.12"
+dependencies = []  # standard library only (AGENTS.md: no library without approval)
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# --- the one command: pytest (with ruff and mypy as the linters) -------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["tracecheck"]  # provided by the teachers, kept unchanged
+
+[tool.ruff.lint]
+# E/W/F: pycodestyle + pyflakes; I: imports; B: bugbear; UP: pyupgrade;
+# BLE: blind except; SIM: simplify; RUF: ruff-specific; PL: pylint subset
+select = ["E", "W", "F", "I", "B", "UP", "BLE", "SIM", "RUF", "PL"]
+ignore = ["PLR2004"]  # magic values: allowed in tests' literals; constants are named in code
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests"]
+exclude = ["^tracecheck/"]

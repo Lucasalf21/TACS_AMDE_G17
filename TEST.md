@@ -1,0 +1,257 @@
+# Single-lane tunnel controller: test plan
+
+> **Status: v1 draft.** Structure follows the airlock worked example's TEST.md.
+> Everything marked *draft* awaits review by the group. Expected logs are
+> **not** written here: they come from a session that has not seen the code
+> (`derive-expected-log` skill), and are reviewed by us.
+
+This plan says how the specification in [SPEC.md](SPEC.md) is verified: what
+is tested, and when that is enough (sections 1 and 2), and how the tests are
+built (section 3). The ids J, A, E, P, M, T and D refer to SPEC.md, and S to
+the scenarios below. Each test is a scenario, run on the real threads: a text
+file saying what the cars do and what goes wrong, and an expected log, the
+messages the system must log, written from the specification.
+
+## 1. Criteria
+
+*Draft.* The tests are adequate when:
+
+1. **Coverage.** The scenarios exercise every journey (J1–J3), every
+   alternative and exception flow (A1, A2, E1, E2), and every transition of
+   M1 and M2 (T1–T26), as section 2 shows.
+2. **Requirements verification.**
+   - Every property (P1–P7) is challenged by at least one scenario.
+   - The actual logs match the expected logs, time bounds included.
+   - Expected logs are written from the specification, never from the
+     program's output. When they differ, the specification decides whether
+     the code or the specification is wrong.
+   - The safety properties P1, P2 and P7 are also checked over each whole
+     log by a small function in the test, since a gap (`...`) in an expected
+     log can hide a violation.
+3. **Design conformance.** Each decision function (M1 in
+   `end_controller.py`, M2 in `lane_coordinator.py`) is reviewed against its
+   state machine (SPEC.md §3.3) with the `review-state-machine` skill:
+   - every transition, with its guard, its outputs (in order) and its next state;
+   - nothing more;
+   - every ignored event (the sneak paths).
+
+   The review is repeated after every change to a machine or its code, and
+   each report is kept in `docs/reviews/`.
+4. **Concurrency.** The race scenario S5 runs 10 times (`REPEAT=10 pytest`).
+   Every run must match one of the allowed outcomes, and the test reports how
+   many runs matched each one.
+
+**Limitations.**
+- Passing these tests is evidence that the tested scenarios behave
+  correctly, not proof for every interleaving of the threads.
+- Only these faults are simulated: a stuck car, a red-light runner (with or
+  without a waiting-sensor detection), and a stalled car. Missed entry or exit
+  detections in general, ghost exits, lost or duplicated messages, and faults
+  in the lights or the siren are not (SPEC.md §2.4).
+- A message out of protocol inside a skipped part of an expected log (`...`)
+  goes unseen, unless it also breaks P1, P2 or P7.
+- Timing is checked to within `SLACK` = 1 s of log time (section 3.4).
+
+## 2. Test scenarios
+
+*Draft.* The scenarios are listed in implementation order. Times are in ms of
+real (log) time, and inputs are in the format of section 3.3, with the
+defaults `cross = 10500` and `headway = 2000`. "Transitions added" lists the
+transitions that no earlier scenario covers.
+
+| # | Scenario | Inputs | What must happen | Checks | Transitions added |
+|---|---|---|---|---|---|
+| S1 | One car, W→E, tunnel empty (main scenario, SPEC.md Figure 4) | `car 1 at 0 from w` | W green at once; car enters at 2000; W red and releases; car leaves at E at 12500; lane free | J1, P1, P2 | T1, T3, T6, T10, T12, T13, T17, T20, T22 |
+| S2 | Platoon W→E, cars arriving while green | `car 1 at 0 from w`, `car 2 at 1000 from w`, `car 3 at 3000 from w` | W stays green for all three (entries at 2000, 4000, 6000), releases after the third; lane free after the third exit (16500) | J2, P2 | T4, T5, T19 |
+| S3 | Car waits at E while a W car is inside | `car 1 at 0 from w`, `car 2 at 5000 from e` | E queued while draining; E green only after car 1 has left (12500); car 2 crosses | J3, P1, P2, P3 | T21, T23 |
+| S4 | Continuous W traffic, a car waits at E | `car 1 at 0 from w`, `cars 2-22 at 1000 every 2000 from w`, `car 23 at 11500 from e` | W revoked 30 s after E's request (41500), not before; W asks again; E green after the drain, within 70 s of its request; then W again | A1, J2, J3, P3, P4 (both bounds), P2 | T2, T7, T14, T15, T16, T24 |
+| S5 | Race: both ends at the same moment (run 10 times) | `car 1 at 0 from w`, `car 2 at 0 from e` | either W or E is served first (D7), the other after the drain; never both green | A2, P1, P2, P3 | — |
+| S6 | Stuck car | `car 1 at 0 from w stuck`, `car 2 at 25000 from e` | alarm at exactly `CROSS_TIMEOUT` after car 1 entered (22000), both red; car 2 never gets green | E1, P5 (both bounds), P7 | T11, T25 |
+| S7 | Red-light runner, after waiting | `car 1 at 0 from w`, `car 2 at 5000 from e runs_red 1000` | car 2 waits (E requesting), then enters on red at 6000: `Violation`, alarm, both red; nothing green afterwards | E2, P6, P7 | T9, T26 |
+| S8 | Stalled car at the green end | `car 1 at 0 from w stall`, `car 2 at 5000 from e` | W green but car 1 never enters; W revoked at 35000 with the tunnel empty; E green at once; W green again after car 2 has left | A1, P3, P4 | T18 |
+| S9 | Red-light runner missed by the waiting sensor | `car 1 at 0 from e sneaks` | car 1 enters at an idle red end: `Violation`, alarm, both red | E2, P6, P7 | T8 |
+
+All 26 transitions are covered (T1–T11 of M1, T12–T26 of M2). A scenario that
+fails unexpectedly is reduced and added as a regression scenario (S10, …).
+
+### Traceability matrix
+
+*Draft.* An X means the scenario exercises the item. For properties, it means
+the scenario challenges the property and the test checks it on the log
+(P1, P2 and P7 are also checked over every whole log).
+
+| Item | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 |
+|---|---|---|---|---|---|---|---|---|---|
+| J1 | X | | | | X | | | | |
+| J2 | | X | | X | | | | | |
+| J3 | | | X | X | X | | | | |
+| A1 | | | | X | | | | X | |
+| A2 | | | | | X | | | | |
+| E1 | | | | | | X | | | |
+| E2 | | | | | | | X | | X |
+| P1 | X | X | X | X | X | X | X | X | X |
+| P2 | X | X | X | X | X | | | X | |
+| P3 | | | X | X | X | | | X | |
+| P4 | | | | X | | | | X | |
+| P5 | | | | | | X | | | |
+| P6 | | | | | | | X | | X |
+| P7 | | | | | | X | X | | X |
+| T1 | X | X | X | X | X | X | X | X | |
+| T2 | | | | X | | | | | |
+| T3 | X | X | X | X | X | X | X | X | |
+| T4 | | X | | X | | | | | |
+| T5 | | X | | X | | | | | |
+| T6 | X | X | X | X | X | X | X | X | |
+| T7 | | | | X | | | | X | |
+| T8 | | | | | | | | | X |
+| T9 | | | | | | | X | | |
+| T10 | X | X | X | X | X | | | X | |
+| T11 | | | | | | X | X | | X |
+| T12 | X | X | X | X | X | X | X | X | |
+| T13 | X | X | X | X | X | X | X | X | |
+| T14 | | | | X | | | | | |
+| T15 | | | | X | X | | | X | |
+| T16 | | | | X | | | | X | |
+| T17 | X | X | X | X | X | X | X | X | |
+| T18 | | | | | | | | X | |
+| T19 | | X | | X | | | | | |
+| T20 | X | X | X | X | X | | | X | |
+| T21 | | | X | X | | | X | | |
+| T22 | X | X | X | X | X | | | | |
+| T23 | | | X | X | X | | | X | |
+| T24 | | | | X | | | | | |
+| T25 | | | | | | X | | | |
+| T26 | | | | | | | X | | X |
+
+> The rows for S4, S5 and S8 were worked out by hand from M1 and M2. The
+> `derive-expected-log` session must confirm them, citing the transition
+> behind each line of the expected log; correct this matrix if it disagrees.
+> In S5, T15 is exercised in whichever order wins; T21 is not, since the lane
+> is still held when the second request arrives.
+
+## 3. Test implementation
+
+### 3.1 Test architecture
+
+*Draft.*
+- `tests/test_scenarios.py` holds one parametrized test, which runs every
+  `scenarios/*.txt` that has an `*.expected.txt` next to it. For each scenario
+  it:
+  1. parses the file (`tests/scenario_runner.py`);
+  2. creates a run context (clock, event log, stop flag);
+  3. starts the system with every time divided by the speed factor
+     (`system.start`);
+  4. plays the cars until the run ends (section 3.2);
+  5. stops the system and joins every thread;
+  6. writes the log, with times multiplied back to real time, to
+     `target/scenarios/<name>.actual.txt` in the format tracecheck expects
+     (`Out(W, Request)   # 0 ms`);
+  7. runs `tracecheck/tracecheck.py --slack 1000` on the pair, and fails if
+     its exit code is not 0;
+  8. runs the whole-log checks for P1 (never both green), P2 (no
+     `Light(Green)` while the `CarIn`/`CarOut` count is above 0) and P7 (no
+     `Light(Green)` after `LaneOut(Alarm)`).
+- `REPEAT=n` runs every scenario n times. CI runs `REPEAT=10` for S5, as
+  criterion 4 requires.
+- The comparison is never reimplemented in the tests: tracecheck is the only
+  oracle for expected logs.
+- The one command (README) runs `ruff check .`, `ruff format --check .`,
+  `mypy` and `pytest`.
+
+### 3.2 The fake environment
+
+*Draft.* The environment is everything outside the controller. It is fake, and
+it is part of the test.
+- **`EndHardware` (one thread per end).** Stands for the sensors and the light
+  of one end, and for the line of cars at its stop line.
+  - On an arrival it sends `CarWaiting`, except for a `sneaks` car.
+  - While its light is green, the first car in line drives in `headway` ms
+    after the later of two moments: the light turning green, and the car
+    becoming first in line. The hardware then sends `Entered` and hands the
+    car to the other end's hardware.
+  - That end's hardware sends `Exited` `cross` ms later.
+- **Faults, per car.**
+  - `stuck`: the car never leaves, so there is no `Exited`.
+  - `stall`: the car never drives in, and blocks the line.
+  - `runs_red <ms>`: the car drives in `<ms>` after arriving, whatever the light.
+  - `sneaks`: no `CarWaiting` is sent, and the car drives in at once,
+    whatever the light.
+- **Siren.** A fake that only records `Alarm`.
+- **The test driver.** It plays the arrivals on the test's own thread, at
+  their scenario times divided by the speed factor. The run ends when the log
+  has been quiet for `QUIET` = `MAX_GREEN` + 2 s. That is long enough for any
+  pending timer (`CROSS_TIMEOUT` or `MAX_GREEN`) to fire and be logged.
+- The fake hardware talks to the controller only through the controller's
+  inboxes, so real drivers could replace it without changing anything else.
+
+### 3.3 Scenario files and expected logs
+
+*Draft.* A scenario file is `scenarios/<id>_<name>.txt` (for example
+`s1_main.txt`), with one item per line. `#` starts a comment, and the file
+starts with a comment giving the id and what it checks.
+
+```text
+# S7: red-light runner after waiting (E2, P6, P7)
+cross = 10500                    # optional: fake crossing time, ms (default 10500)
+headway = 2000                   # optional: time to drive in from the head of the line (default 2000)
+car 1 at 0 from w                # arrives at the west stop line at 0 ms
+car 2 at 5000 from e runs_red 1000
+```
+
+- **Arrivals.**
+  - `car <n> at <ms> from <w|e> [stuck | stall | runs_red <ms> | sneaks]`
+  - `cars <n>-<m> at <ms> every <ms> from <w|e>`: cars n to m, the first at
+    `<ms>`, then one every `<ms>`.
+- **Why `cross` defaults to 10 500 and not 10 000.** With a 2 000 ms headway,
+  a 10 000 ms crossing would make a car leave at one end at exactly the moment
+  another enters at the other. Those are events on different threads, so their
+  order in the log would be random. 10 500 is still "about `CROSS`".
+- **The expected log** is `scenarios/<id>_<name>.expected.txt`, in the
+  notation of `tracecheck/README.md` (`...`, `or`, labels, `within`/`after`),
+  and uses the messages of SPEC.md Table 4. It is written by the
+  `derive-expected-log` skill in a fresh session, or by hand, from SPEC.md and
+  this file only, and then reviewed by a member. Each line cites its
+  transition (`# T6`), and each time bound cites its property and named time
+  (`# P5: CROSS_TIMEOUT`). S1's expected log is copied from SPEC.md Figure 4.
+- **Spacing rule.** No scenario may depend on the order of two events on
+  different threads that are less than `ORDER_MARGIN` = 500 ms apart (log
+  time), the same margin as the airlock's. Where events do happen together
+  (S5), the expected log lists every allowed order.
+
+### 3.4 Testing on real threads
+
+#### Time constants
+
+*Draft.*
+
+| Name | Value | Kind | Meaning |
+|---|---|---|---|
+| `CROSS_TIMEOUT` | 20 000 ms | required (SPEC P5) | a car not out by then raises the alarm |
+| `MAX_GREEN` | 30 000 ms | required (SPEC P4) | longest green while the other end waits |
+| `WAIT_LIMIT` | 70 000 ms | required (SPEC P3) | `MAX_GREEN` + 2 × `CROSS_TIMEOUT` |
+| `cross` | 10 500 ms (default) | test | fake crossing time, "about `CROSS` = 10 s" |
+| `headway` | 2 000 ms (default) | test | time for the first car in line to drive in |
+| `SPEED` | 10 | test | the system and the environment run 10× faster; the log is converted back |
+| `SLACK` | 1 000 ms (log time) | test | how late a `within` bound may be (`tracecheck --slack 1000`) |
+| `ORDER_MARGIN` | 500 ms (log time) | test | smallest gap between events on different threads whose order a scenario relies on |
+| `QUIET` | 32 000 ms (log time) | test | the run ends after this long with no new log line |
+| `REPEAT` for S5 | 10 | test | runs of the race scenario |
+| `QUEUE` | 16 | implementation (SPEC §3.4) | capacity of each inbox; a full inbox is a bug and fails loudly (`put` with a timeout) |
+| `POLL` | 100 ms (real, not scaled) | implementation (SPEC §3.4) | how often a thread blocked on its inbox checks the stop flag |
+
+**Why `SPEED` = 10 and `SLACK` = 1 000 ms.**
+- At ×10, a crossing takes about 1 s of real time and a headway 0.2 s, so the
+  slowest scenario (S4, about 110 s of log time) runs in about 11 s, and the
+  whole suite in about a minute.
+- `SLACK` is measured in log time: 1 000 ms of log is 100 ms of real time,
+  about 20 times Python's thread switch interval (5 ms, the GIL). The airlock
+  uses 500 ms with Rust and Java threads; we double it for the GIL.
+- `ORDER_MARGIN` stays at the airlock's 500 ms (50 ms real). Events that
+  close are never causally ordered across threads, so a margin smaller than
+  the slack is enough.
+
+**How to run.**
+- `pytest` runs all the scenarios.
+- `REPEAT=10 pytest -k s5` repeats the race.
+- `python tracecheck/tracecheck.py --slack 1000 --dir scenarios target/scenarios`
+  checks the logs by hand after a run.
