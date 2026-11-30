@@ -1,0 +1,168 @@
+"""M2: the lane coordinator (SPEC.md 3.3). It owns the shared resource: the
+lane's holder, the number of cars inside, and the queue of waiting ends.
+
+`step` only decides; `LaneCoordinator` is the thread that logs, keeps the
+timers (D11) and does what was decided (D4, D9).
+"""
+
+import queue
+from collections import deque
+from dataclasses import dataclass, replace
+from enum import Enum, auto
+from typing import assert_never
+
+from tunnel.inbox import POLL, receive, send
+from tunnel.messages import (
+    End,
+    EndInput,
+    EndReport,
+    FromEnd,
+    LaneAction,
+    LaneCommand,
+    LaneInput,
+    StartTimer,
+    StopTimer,
+    Timeout,
+    Timer,
+    ToEnd,
+)
+from tunnel.run_context import RunContext
+from tunnel.times import Times
+
+
+class LanePhase(Enum):
+    FREE = auto()
+    HELD = auto()
+    DRAINING = auto()
+    ALARM = auto()
+
+
+@dataclass(frozen=True)
+class LaneState:
+    phase: LanePhase = LanePhase.FREE
+    holder: End | None = None
+    n: int = 0
+    """Cars inside the tunnel (D1)."""
+    queue: tuple[End, ...] = ()
+    """Ends waiting for the lane, FIFO, without repeats (D7)."""
+
+
+type Step = tuple[LaneState, list[LaneAction]]
+
+
+def step(state: LaneState, message: LaneInput, times: Times) -> Step:
+    """M2's decision function: no I/O, threads, clock or logging (D4).
+    `times` is constant for a run; it gives the durations of StartTimer."""
+    match state.phase, message:
+        case LanePhase.FREE, FromEnd(end=d, report=EndReport.REQUEST):
+            # Implements: T12
+            return replace(state, phase=LanePhase.HELD, holder=d), [ToEnd(d, LaneCommand.GRANTED)]
+        case LanePhase.HELD, FromEnd(end=d, report=EndReport.CAR_IN) if d == state.holder:
+            # Implements: T13, D1, D11
+            return replace(state, n=state.n + 1), [StartTimer(Timer.CROSS, times.cross_timeout_ms)]
+        case LanePhase.HELD, FromEnd(end=d, report=EndReport.RELEASED) if (
+            d == state.holder and state.n > 0
+        ):
+            # Implements: T17
+            drained = replace(state, phase=LanePhase.DRAINING, holder=None)
+            return drained, [StopTimer(Timer.MAX_GREEN)]
+        case LanePhase.DRAINING, FromEnd(report=EndReport.CAR_OUT) if state.n == 1:
+            # Implements: T20, D11
+            empty, actions = _empty(replace(state, n=0))
+            return empty, [StopTimer(Timer.CROSS), *actions]
+        case _:
+            # Ignored (D5): no output, no change of state.
+            # T14-T16, T18, T19, T21, T23-T26 are added test-first (TEST.md 2: S2-S9).
+            return state, []
+
+
+def _empty(state: LaneState) -> Step:
+    """The choice `empty` of M2: no holder and no car inside."""
+    # Implements: T22 (T23, T24 come with S3, S4; until then nothing queues an end)
+    assert not state.queue, "T23/T24 not implemented yet"
+    return LaneState(LanePhase.FREE), []
+
+
+class LaneCoordinator:
+    """The coordinator's thread. Logs every output (`LaneOut`) before acting on
+    any of them, and its own timeouts (`LaneIn`) (D9). The ends log what they
+    send it, so it does not log what it receives."""
+
+    def __init__(
+        self,
+        times: Times,
+        inbox: "queue.Queue[FromEnd]",
+        ends: dict[End, "queue.Queue[EndInput]"],
+        context: RunContext,
+    ) -> None:
+        self._times = times
+        self._inbox = inbox
+        self._ends = ends
+        self._context = context
+        self._state = LaneState()
+        self._cross: deque[float] = deque()  # one deadline per car inside, oldest first (D11)
+        self._max_green: float | None = None
+
+    def run(self) -> None:
+        while not self._context.stop.is_set():
+            message = receive(self._inbox, min(POLL, self._next_deadline() - self._context.now()))
+            if message is not None:
+                self._handle(message)
+            for timer in self._expired():
+                self._context.log(f"LaneIn({Timeout(timer)})")
+                self._handle(Timeout(timer))
+
+    def _handle(self, message: LaneInput) -> None:
+        self._state, actions = step(self._state, message, self._times)
+        for action in actions:
+            self._context.log(f"LaneOut({action})")
+        for action in actions:
+            match action:
+                case ToEnd(end=end, command=command):
+                    send(self._ends[end], command)
+                case StartTimer(timer=timer, ms=ms):
+                    self._start_timer(timer, self._context.now() + ms / 1000)
+                case StopTimer(timer=timer):
+                    self._stop_timer(timer)
+                case _:
+                    assert_never(action)
+
+    def _start_timer(self, timer: Timer, deadline: float) -> None:
+        match timer:
+            case Timer.CROSS:
+                self._cross.append(deadline)
+            case Timer.MAX_GREEN:
+                self._max_green = deadline
+            case _:
+                assert_never(timer)
+
+    def _stop_timer(self, timer: Timer) -> None:
+        """Removes the oldest deadline; nothing happens if the timer is not running."""
+        match timer:
+            case Timer.CROSS:
+                if self._cross:
+                    self._cross.popleft()
+            case Timer.MAX_GREEN:
+                self._max_green = None
+            case _:
+                assert_never(timer)
+
+    def _next_deadline(self) -> float:
+        deadlines = [self._context.now() + POLL]
+        if self._cross:
+            deadlines.append(self._cross[0])
+        if self._max_green is not None:
+            deadlines.append(self._max_green)
+        return min(deadlines)
+
+    def _expired(self) -> list[Timer]:
+        """The timers whose deadline has passed; each fires once."""
+        now = self._context.now()
+        expired: list[Timer] = []
+        if self._cross and now >= self._cross[0]:
+            self._cross.popleft()
+            expired.append(Timer.CROSS)
+        if self._max_green is not None and now >= self._max_green:
+            self._max_green = None
+            expired.append(Timer.MAX_GREEN)
+        return expired

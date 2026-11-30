@@ -1,0 +1,15 @@
+# S1: one car crosses west to east, tunnel empty (J1, P1, P2)
+# Copied from SPEC.md section 3.2 (Figure 4), as TEST.md 3.3 says; transition ids added.
+In(W, CarWaiting)                       # car 1 at the west stop line, 0 ms
+Out(W, Request)                         # T1 (W: Idle -> Requesting)
+LaneOut(Granted(W))                     # T12 (C: Free -> Held)
+Out(W, Light(Green))                    # T3 (W: Requesting -> Green)
+In(W, Entered)                          # car 1 drives in, 2000 ms (headway)
+Out(W, CarIn)                           # T6 (waiting = 1: W -> Idle)
+Out(W, Light(Red))                      # T6
+Out(W, Released)                        # T6
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining)
+In(E, Exited)                           # car 1 leaves at the east end, 12500 ms (cross)
+Out(E, CarOut)                          # T10
+LaneOut(StopTimer(Cross))               # T20 (n = 0), then T22 (queue empty: C -> Free)

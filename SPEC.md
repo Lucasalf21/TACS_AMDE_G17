@@ -454,9 +454,60 @@ Ignored messages (D5):
 
 ### 3.4 Implementation modules and dependencies
 
-<!-- TODO: table of modules and responsibilities (start from AGENTS.md
-"Proposed modules"), and a dependency diagram. Queue capacity QUEUE and any
-poll period named here. -->
+*Draft (written with S1).* The package is `src/tunnel/`; the test driver is
+in `tests/`.
+
+#### Table 5. Modules
+
+| Module | Responsibility | Ids |
+|---|---|---|
+| `messages.py` | every message of Table 4, as `Enum`s and frozen dataclasses; `str()` is the log form | Table 4, D9 |
+| `inbox.py` | bounded inboxes: `QUEUE`, `POLL`, `PUT_TIMEOUT`; `send` and `receive`, always with a timeout | D4 |
+| `times.py` | the required times (`CROSS_TIMEOUT`, `MAX_GREEN`, `WAIT_LIMIT`) and `Times`, given at start | §2.2, D6 |
+| `run_context.py` | the only shared state: clock (monotonic), event log (behind a lock), stop flag, thread failures | D9 |
+| `end_controller.py` | M1: `step` (decision function) and `EndController` (its thread) | M1, T1–T11 |
+| `lane_coordinator.py` | M2: `step` and `LaneCoordinator` (its thread, which also keeps the cross and green timers) | M2, T12–T26, D11 |
+| `hardware.py` | `EndHardware`: fake sensors, light and line of cars of one end (TEST.md 3.2) | — |
+| `system.py` | `start(times, config, context)`: creates every inbox and thread; `System.stop()` joins them | Figure 3 |
+| `tests/scenario_runner.py` | parses a scenario, plays the arrivals, returns the log converted to real time | TEST.md 3.1 |
+| `tests/log_checks.py` | whole-log checks of P1, P2, P7 | P1, P2, P7 |
+| `tests/test_scenarios.py` | runs every scenario, then tracecheck and the whole-log checks | TEST.md 3.1 |
+
+```mermaid
+flowchart TB
+    system --> end_controller & lane_coordinator & hardware
+    end_controller --> messages & inbox & run_context & hardware
+    lane_coordinator --> messages & inbox & run_context & times
+    hardware --> messages & inbox & run_context
+    system --> times & run_context
+    runner["tests/scenario_runner"] --> system
+```
+**Figure 7.** *Module dependencies (an arrow means "imports"). `end_controller`
+imports `hardware` only for the type of the hardware's inbox.*
+
+**Implementation choices.**
+- **Timers.** The cross timer (one deadline per car, FIFO, D11) and the green
+  timer are kept by the coordinator's thread, not by separate threads. The
+  thread blocks on its inbox for at most the time to the next deadline, and
+  feeds an expired deadline to `step` as `Timeout(...)`, logged as `LaneIn`.
+- **`step` of M2 takes the times** as a third, constant argument, so that
+  `StartTimer` carries its duration while the function stays pure.
+- **Logging (D9).** A thread logs all the outputs of a transition, then sends
+  them. The ends log only hardware events as `In`; the coordinator's commands
+  are logged once, by the coordinator.
+- **Failures.** A thread that raises records the error in the run context,
+  which sets the stop flag; the error is re-raised, and the test fails with it.
+- **Speed.** The test driver divides every time by `SPEED`, and converts the
+  log back: each time stamp, and the duration inside `StartTimer(...)`.
+
+#### Implementation constants
+
+| Name | Value | Meaning |
+|---|---|---|
+| `QUEUE` | 16 | capacity of each inbox. A full inbox is a bug |
+| `POLL` | 100 ms (real, not scaled) | longest a thread blocks on its inbox before checking the stop flag |
+| `PUT_TIMEOUT` | 1 s (real) | how long `send` waits on a full inbox before failing with `queue.Full` |
+| `JOIN_TIMEOUT` | 2 s (real) | how long `stop` waits for each thread; a thread still alive fails the test |
 
 ### 3.5 Summary of design decisions
 

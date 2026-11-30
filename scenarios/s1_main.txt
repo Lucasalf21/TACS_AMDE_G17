@@ -1,0 +1,2 @@
+# S1: one car crosses west to east, tunnel empty (J1, P1, P2; main scenario, SPEC.md Figure 4)
+car 1 at 0 from w
