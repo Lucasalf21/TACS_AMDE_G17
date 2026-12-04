@@ -238,6 +238,8 @@ car 2 at 5000 from e runs_red 1000
 | `REPEAT` for S5 | 10 | test | runs of the race scenario |
 | `QUEUE` | 16 | implementation (SPEC §3.4) | capacity of each inbox; a full inbox is a bug and fails loudly (`put` with a timeout) |
 | `POLL` | 100 ms (real, not scaled) | implementation (SPEC §3.4) | how often a thread blocked on its inbox checks the stop flag |
+| `PUT_TIMEOUT` | 1 s (real, not scaled) | implementation (SPEC §3.4) | how long `send` waits on a full inbox before failing with `queue.Full` (the test fails with it) |
+| `JOIN_TIMEOUT` | 2 s (real, not scaled) | implementation (SPEC §3.4) | how long stopping the system waits for each thread; a thread still alive fails the test |
 
 **Why `SPEED` = 10 and `SLACK` = 1 000 ms.**
 - At ×10, a crossing takes about 1 s of real time and a headway 0.2 s, so the
