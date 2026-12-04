@@ -23,6 +23,8 @@ jobs:
         run: mypy
       - name: Tests (static checks + every scenario through tracecheck)
         run: pytest
+      - name: Race scenario S5, 10 runs (TEST.md criterion 4)
+        run: REPEAT=10 pytest -k s5
       - name: Upload actual logs
         if: always()
         uses: actions/upload-artifact@v4

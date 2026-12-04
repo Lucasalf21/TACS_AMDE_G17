@@ -12,10 +12,12 @@ scenario n times.
 import os
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
 from log_checks import safety_violations
+from outcomes import OUTCOMES, outcome
 from scenario_runner import parse, run, write_actual
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,7 +46,7 @@ def _cases() -> list[object]:
 
 
 @pytest.mark.parametrize(("path", "run_number"), _cases())
-def test_scenario(path: Path, run_number: int) -> None:
+def test_scenario(path: Path, run_number: int, request: pytest.FixtureRequest) -> None:
     log = run(parse(path))
     suffix = "" if run_number == 0 else f".run{run_number}"
     actual = ACTUALS / f"{path.stem}{suffix}.actual.txt"
@@ -57,4 +59,8 @@ def test_scenario(path: Path, run_number: int) -> None:
     )
     assert result.returncode == 0, f"tracecheck:\n{result.stdout}{result.stderr}"
 
-    assert safety_violations([line.text for line in log]) == []
+    texts = [line.text for line in log]
+    assert safety_violations(texts) == []
+
+    counts = request.config.stash[OUTCOMES].setdefault(path.stem, Counter())
+    counts[outcome(texts)] += 1
