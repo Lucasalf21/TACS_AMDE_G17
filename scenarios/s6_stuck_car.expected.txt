@@ -1,0 +1,47 @@
+# S6: a car is stuck in the tunnel (E1, P1, P5 both bounds, P7; adds T11, T25)
+# Derived from SPEC.md (Table 4, M1, M2, P5, P7, D5, D9, D10, D11) and
+# TEST.md 3.2 (headway = 2000, stuck: no Exited) and 3.3.
+# P5: the alarm (T25, on Timeout(Cross)) comes CROSS_TIMEOUT after car 1 entered,
+#     not before (after, no tolerance) and not later (within, + SLACK).
+# P7: the log ends WITHOUT "...", so nothing may follow the last line: no
+#     Light(Green), and no Request/Granted for car 2, after LaneOut(Alarm).
+# The two ends handle AllRed on their own threads at the same moment (22000),
+# so their Light(Red) lines may come in either order: two alternatives,
+# written as whole logs, identical except for those two lines.
+In(W, CarWaiting)                       # car 1 at the west stop line, 0 ms
+Out(W, Request)                         # T1 (W: Idle -> Requesting, waiting = 1)
+LaneOut(Granted(W))                     # T12 (C: Free -> Held, holder = W)
+Out(W, Light(Green))                    # T3 (W: Requesting -> Green), ~0 ms
+t1: In(W, Entered)                      # car 1 drives in, 2000 ms (green at 0 + headway)
+Out(W, CarIn)                           # T6 (waiting = 1: W -> Idle)
+Out(W, Light(Red))                      # T6
+Out(W, Released)                        # T6
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none)
+LaneIn(Timeout(Cross))  after 20000 of t1  within 20000 of t1   # car 1 stuck, no Exited; 22000 ms   P5: CROSS_TIMEOUT (both bounds)
+LaneOut(StopTimer(MaxGreen))            # T25 (C: Operating -> Alarm)
+LaneOut(AllRed(W))                      # T25
+LaneOut(AllRed(E))                      # T25
+LaneOut(Alarm)                          # T25 (siren on)
+Out(W, Light(Red))                      # T11 (W: Idle -> Alarm), ~22000 ms
+Out(E, Light(Red))                      # T11 (E: Idle -> Alarm), ~22000 ms
+In(E, CarWaiting)                       # car 2 at the east stop line, 25000 ms: E in Alarm, ignored (D5, D10), no Request
+or
+In(W, CarWaiting)                       # car 1 at the west stop line, 0 ms
+Out(W, Request)                         # T1 (W: Idle -> Requesting, waiting = 1)
+LaneOut(Granted(W))                     # T12 (C: Free -> Held, holder = W)
+Out(W, Light(Green))                    # T3 (W: Requesting -> Green), ~0 ms
+t1: In(W, Entered)                      # car 1 drives in, 2000 ms (green at 0 + headway)
+Out(W, CarIn)                           # T6 (waiting = 1: W -> Idle)
+Out(W, Light(Red))                      # T6
+Out(W, Released)                        # T6
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none)
+LaneIn(Timeout(Cross))  after 20000 of t1  within 20000 of t1   # car 1 stuck, no Exited; 22000 ms   P5: CROSS_TIMEOUT (both bounds)
+LaneOut(StopTimer(MaxGreen))            # T25 (C: Operating -> Alarm)
+LaneOut(AllRed(W))                      # T25
+LaneOut(AllRed(E))                      # T25
+LaneOut(Alarm)                          # T25 (siren on)
+Out(E, Light(Red))                      # T11 (E: Idle -> Alarm), ~22000 ms
+Out(W, Light(Red))                      # T11 (W: Idle -> Alarm), ~22000 ms
+In(E, CarWaiting)                       # car 2 at the east stop line, 25000 ms: E in Alarm, ignored (D5, D10), no Request

@@ -53,6 +53,12 @@ class EndReport(_Logged):
     VIOLATION = "Violation"
 
 
+class SirenCommand(_Logged):
+    """Coordinator -> siren: sound the alarm (T25, T26)."""
+
+    ALARM = "Alarm"
+
+
 class Timer(_Logged):
     CROSS = "Cross"
     MAX_GREEN = "MaxGreen"
@@ -124,4 +130,4 @@ class Timeout:
 type EndInput = Sensor | LaneCommand
 type EndAction = Light | EndReport
 type LaneInput = FromEnd | Timeout
-type LaneAction = ToEnd | StartTimer | StopTimer
+type LaneAction = ToEnd | StartTimer | StopTimer | SirenCommand

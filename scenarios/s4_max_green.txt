@@ -1,0 +1,4 @@
+# S4: continuous W traffic while a car waits at E (A1, J2, J3, P1, P2, P3, P4; adds T2, T7, T14, T15, T16, T24)
+car 1 at 0 from w
+cars 2-22 at 1000 every 2000 from w
+car 23 at 11500 from e

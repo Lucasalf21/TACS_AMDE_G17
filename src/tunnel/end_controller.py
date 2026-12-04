@@ -60,12 +60,20 @@ def step(state: EndState, message: EndInput) -> tuple[EndState, list[EndAction]]
             # Implements: T6, D8
             actions: list[EndAction] = [EndReport.CAR_IN, Light(Color.RED), EndReport.RELEASED]
             return EndState(EndPhase.IDLE, 0), actions
+        case EndPhase.GREEN, LaneCommand.REVOKE:
+            # Implements: T7, D3 (waiting is unchanged: the cars still at the stop line ask again)
+            actions = [Light(Color.RED), EndReport.RELEASED, EndReport.REQUEST]
+            return EndState(EndPhase.REQUESTING, state.waiting), actions
+        case EndPhase.IDLE | EndPhase.REQUESTING | EndPhase.GREEN, LaneCommand.ALL_RED:
+            # Implements: T11, D10 (latched: Alarm ignores every message)
+            return EndState(EndPhase.ALARM, state.waiting), [Light(Color.RED)]
         case EndPhase.IDLE | EndPhase.REQUESTING | EndPhase.GREEN, Sensor.EXITED:
             # Implements: T10 (internal transition of Operating)
             return state, [EndReport.CAR_OUT]
         case _:
             # Ignored (D5): logged by the thread, no output, no change of state.
-            # T2, T7, T8, T9 and T11 are added test-first (TEST.md 2: S3-S9).
+            # T8 and T9 are added test-first (TEST.md 2: S7, S9). T2 has no
+            # scenario yet: S4 does not reach it (see AGENT_LOG).
             return state, []
 
 

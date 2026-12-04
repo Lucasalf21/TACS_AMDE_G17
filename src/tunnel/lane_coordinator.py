@@ -20,6 +20,7 @@ from tunnel.messages import (
     LaneAction,
     LaneCommand,
     LaneInput,
+    SirenCommand,
     StartTimer,
     StopTimer,
     Timeout,
@@ -61,6 +62,21 @@ def step(state: LaneState, message: LaneInput, times: Times) -> Step:  # noqa: P
         case LanePhase.HELD, FromEnd(end=d, report=EndReport.CAR_IN) if d == state.holder:
             # Implements: T13, D1, D11
             return replace(state, n=state.n + 1), [StartTimer(Timer.CROSS, times.cross_timeout_ms)]
+        case LanePhase.HELD, FromEnd(end=d, report=EndReport.CAR_OUT) if (
+            d != state.holder and state.n > 0
+        ):
+            # Implements: T14, D1, D11
+            return replace(state, n=state.n - 1), [StopTimer(Timer.CROSS)]
+        case LanePhase.HELD, FromEnd(end=d, report=EndReport.REQUEST) if (
+            d != state.holder and not state.queue
+        ):
+            # Implements: T15, D3, D7
+            queued = replace(state, queue=(d,))
+            return queued, [StartTimer(Timer.MAX_GREEN, times.max_green_ms)]
+        case LanePhase.HELD, Timeout(timer=Timer.MAX_GREEN):
+            # Implements: T16, D3
+            assert state.holder is not None, "Held always has a holder"
+            return state, [ToEnd(state.holder, LaneCommand.REVOKE)]
         case LanePhase.HELD, FromEnd(end=d, report=EndReport.RELEASED) if (
             d == state.holder and state.n > 0
         ):
@@ -75,15 +91,23 @@ def step(state: LaneState, message: LaneInput, times: Times) -> Step:  # noqa: P
             return replace(state, n=state.n - 1), [StopTimer(Timer.CROSS)]
         case LanePhase.DRAINING, FromEnd(report=EndReport.CAR_OUT) if state.n == 1:
             # Implements: T20, D11
-            empty, actions = _empty(replace(state, n=0))
+            empty, actions = _empty(replace(state, n=0), times)
             return empty, [StopTimer(Timer.CROSS), *actions]
+        case LanePhase.FREE | LanePhase.HELD | LanePhase.DRAINING, Timeout(timer=Timer.CROSS):
+            # Implements: T25, P5, D10 (the cross timer has just fired: stop only the green one)
+            return LaneState(LanePhase.ALARM, state.holder, state.n, state.queue), [
+                StopTimer(Timer.MAX_GREEN),
+                ToEnd(End.W, LaneCommand.ALL_RED),
+                ToEnd(End.E, LaneCommand.ALL_RED),
+                SirenCommand.ALARM,
+            ]
         case _:
             # Ignored (D5): no output, no change of state.
-            # T14-T16, T18, T24-T26 are added test-first (TEST.md 2: S4-S9).
+            # T18 and T26 are added test-first (TEST.md 2: S7, S8).
             return state, []
 
 
-def _empty(state: LaneState) -> Step:
+def _empty(state: LaneState, times: Times) -> Step:
     """The choice `empty` of M2: no holder and no car inside."""
     match state.queue:
         case ():
@@ -93,9 +117,16 @@ def _empty(state: LaneState) -> Step:
             # Implements: T23, D7
             held = LaneState(LanePhase.HELD, holder=d, n=state.n, queue=())
             return held, [ToEnd(d, LaneCommand.GRANTED)]
+        case (d, e):
+            # Implements: T24, D3, D7 (e waits in the queue: start MAX_GREEN for it)
+            held = LaneState(LanePhase.HELD, holder=d, n=state.n, queue=(e,))
+            return held, [
+                ToEnd(d, LaneCommand.GRANTED),
+                StartTimer(Timer.MAX_GREEN, times.max_green_ms),
+            ]
         case _:
-            # T24 (both ends queued) comes with S4. Fail loudly until then.
-            raise NotImplementedError(f"T24 not implemented yet: queue = {state.queue}")
+            # The queue holds at most both ends, without repeats (T15, T21).
+            raise AssertionError(f"impossible queue: {state.queue}")
 
 
 class LaneCoordinator:
@@ -108,11 +139,13 @@ class LaneCoordinator:
         times: Times,
         inbox: "queue.Queue[FromEnd]",
         ends: dict[End, "queue.Queue[EndInput]"],
+        siren: "queue.Queue[SirenCommand]",
         context: RunContext,
     ) -> None:
         self._times = times
         self._inbox = inbox
         self._ends = ends
+        self._siren = siren
         self._context = context
         self._state = LaneState()
         self._cross: deque[float] = deque()  # one deadline per car inside, oldest first (D11)
@@ -139,6 +172,8 @@ class LaneCoordinator:
                     self._start_timer(timer, self._context.now() + ms / 1000)
                 case StopTimer(timer=timer):
                     self._stop_timer(timer)
+                case SirenCommand():
+                    send(self._siren, action)
                 case _:
                     assert_never(action)
 

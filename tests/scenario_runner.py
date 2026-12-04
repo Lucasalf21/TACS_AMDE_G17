@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from tunnel.hardware import HardwareConfig
+from tunnel.hardware import Fault, HardwareConfig
 from tunnel.inbox import POLL
 from tunnel.messages import End
 from tunnel.run_context import RunContext
@@ -34,6 +34,7 @@ class Arrival:
     car: int
     at_ms: int
     end: End
+    fault: Fault | None = None
 
 
 @dataclass(frozen=True)
@@ -45,8 +46,10 @@ class Scenario:
 
 
 _SETTING = re.compile(r"(cross|headway)\s*=\s*(\d+)")
-_CAR = re.compile(r"car\s+(\d+)\s+at\s+(\d+)\s+from\s+([we])")
+_CAR = re.compile(r"car\s+(\d+)\s+at\s+(\d+)\s+from\s+([we])(?:\s+(stuck))?")
+_CARS = re.compile(r"cars\s+(\d+)-(\d+)\s+at\s+(\d+)\s+every\s+(\d+)\s+from\s+([we])")
 _ENDS = {"w": End.W, "e": End.E}
+_FAULTS = {"stuck": Fault.STUCK}
 
 
 def parse(path: Path) -> Scenario:
@@ -60,7 +63,14 @@ def parse(path: Path) -> Scenario:
         if m := _SETTING.fullmatch(line):
             settings[m.group(1)] = int(m.group(2))
         elif m := _CAR.fullmatch(line):
-            arrivals.append(Arrival(int(m.group(1)), int(m.group(2)), _ENDS[m.group(3)]))
+            fault = _FAULTS[m.group(4)] if m.group(4) else None
+            arrivals.append(Arrival(int(m.group(1)), int(m.group(2)), _ENDS[m.group(3)], fault))
+        elif m := _CARS.fullmatch(line):
+            first, last, at_ms, every_ms = (int(m.group(i)) for i in range(1, 5))
+            arrivals += [
+                Arrival(car, at_ms + (car - first) * every_ms, _ENDS[m.group(5)])
+                for car in range(first, last + 1)
+            ]
         else:
             raise ValueError(f"{path}, line {number}: cannot parse {line!r}")
     arrivals.sort(key=lambda arrival: arrival.at_ms)
@@ -84,7 +94,7 @@ def run(scenario: Scenario, speed: int = SPEED) -> list[LogLine]:
             delay = arrival.at_ms / 1000 / speed - context.now()
             if delay > 0 and context.stop.wait(delay):
                 break  # a thread failed: stop playing
-            system.arrive(arrival.end, arrival.car)
+            system.arrive(arrival.end, arrival.car, arrival.fault)
         _wait_until_quiet(context, QUIET_MS / 1000 / speed)
     finally:
         system.stop()

@@ -1,0 +1,196 @@
+# S4: continuous W traffic while a car waits at E (A1, J2, J3, P1, P2, P3, P4 both bounds; adds T7, T14, T15, T16, T24)
+# Derived from SPEC.md (Table 4, M1, M2, P2, P3, P4) and TEST.md 3.2 (headway = 2000, cross = 10500).
+# Timeline: west car k (k = 2..22) arrives at 2000k - 3000 and, while W is green, drives in at 2000k
+# (first in line when car k-1 drives in); it leaves at the east end at 2000k + 10500. Car 23 waits at E from 11500.
+# W's waiting count alternates 2 (after an arrival) and 1 (after an entry), so every entry under the
+# first green is T5 and W never releases on its own (D8): only the Revoke (T16, T7) takes the lane back.
+# Events on different threads are never closer than ORDER_MARGIN = 500 ms (west at whole thousands,
+# east at x500), so the log has a single order and needs no `or`.
+# P2 is checked by the order: each Light(Green) comes only after the CarOut that brings n back to 0.
+# P3 is bounded from each Request of a waiting end (t1: E; t2: W asking again) to that end's Light(Green).
+# P4 is bounded from E's Request (t1), the later of the two events for W's first green: W turns red
+# not before and within MAX_GREEN of it, while cars 21 and 22 are still waiting at W.
+In(W, CarWaiting)                       # car 1 at the west stop line, 0 ms
+Out(W, Request)                         # T1 (W: Idle -> Requesting, waiting = 1)
+LaneOut(Granted(W))                     # T12 (C: Free -> Held, holder = W)
+Out(W, Light(Green))                    # T3 (W: Requesting -> Green), ~0 ms
+In(W, CarWaiting)                       # car 2 at the west stop line, 1000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 1 drives in, 2000 ms (green at 0 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+In(W, CarWaiting)                       # car 3 at the west stop line, 3000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 2 drives in, 4000 ms (first in line at 2000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 2)   P5: CROSS_TIMEOUT
+In(W, CarWaiting)                       # car 4 at the west stop line, 5000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 3 drives in, 6000 ms (first in line at 4000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 3)   P5: CROSS_TIMEOUT
+In(W, CarWaiting)                       # car 5 at the west stop line, 7000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 4 drives in, 8000 ms (first in line at 6000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 4)   P5: CROSS_TIMEOUT
+In(W, CarWaiting)                       # car 6 at the west stop line, 9000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 5 drives in, 10000 ms (first in line at 8000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 5)   P5: CROSS_TIMEOUT
+In(W, CarWaiting)                       # car 7 at the west stop line, 11000 ms: T4 (waiting = 2), no output
+In(E, CarWaiting)                       # car 23 at the east stop line, 11500 ms
+t1: Out(E, Request)                     # T1 (E: Idle -> Requesting, waiting = 1)
+LaneOut(StartTimer(MaxGreen, 30000))    # T15 (C stays Held, queue = [E])   P4: MAX_GREEN
+In(W, Entered)                          # car 6 drives in, 12000 ms (first in line at 10000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 1 leaves at the east end, 12500 ms (2000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 8 at the west stop line, 13000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 7 drives in, 14000 ms (first in line at 12000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 2 leaves at the east end, 14500 ms (4000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 9 at the west stop line, 15000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 8 drives in, 16000 ms (first in line at 14000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 3 leaves at the east end, 16500 ms (6000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 10 at the west stop line, 17000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 9 drives in, 18000 ms (first in line at 16000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 4 leaves at the east end, 18500 ms (8000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 11 at the west stop line, 19000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 10 drives in, 20000 ms (first in line at 18000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 5 leaves at the east end, 20500 ms (10000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 12 at the west stop line, 21000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 11 drives in, 22000 ms (first in line at 20000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 6 leaves at the east end, 22500 ms (12000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 13 at the west stop line, 23000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 12 drives in, 24000 ms (first in line at 22000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 7 leaves at the east end, 24500 ms (14000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 14 at the west stop line, 25000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 13 drives in, 26000 ms (first in line at 24000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 8 leaves at the east end, 26500 ms (16000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 15 at the west stop line, 27000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 14 drives in, 28000 ms (first in line at 26000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 9 leaves at the east end, 28500 ms (18000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 16 at the west stop line, 29000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 15 drives in, 30000 ms (first in line at 28000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 10 leaves at the east end, 30500 ms (20000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 17 at the west stop line, 31000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 16 drives in, 32000 ms (first in line at 30000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 11 leaves at the east end, 32500 ms (22000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 18 at the west stop line, 33000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 17 drives in, 34000 ms (first in line at 32000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 12 leaves at the east end, 34500 ms (24000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 19 at the west stop line, 35000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 18 drives in, 36000 ms (first in line at 34000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 13 leaves at the east end, 36500 ms (26000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 20 at the west stop line, 37000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 19 drives in, 38000 ms (first in line at 36000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 14 leaves at the east end, 38500 ms (28000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 21 at the west stop line, 39000 ms: T4 (waiting = 2), no output
+In(W, Entered)                          # car 20 drives in, 40000 ms (first in line at 38000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 6)   P5: CROSS_TIMEOUT
+In(E, Exited)                           # car 15 leaves at the east end, 40500 ms (30000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T14 (holder = W, n 6 -> 5)
+In(W, CarWaiting)                       # car 22 at the west stop line, 41000 ms: T4 (waiting = 2), no output
+LaneIn(Timeout(MaxGreen))               # green timer fires, 41500 ms (11500 + MAX_GREEN)
+LaneOut(Revoke(W))                      # T16 (C stays Held, holder = W, n = 5: cars 16-20 inside)
+Out(W, Light(Red))  after 30000 of t1  within 30000 of t1   # T7 (W: Green -> Requesting), ~41500 ms   P4: MAX_GREEN (both bounds)
+Out(W, Released)                        # T7
+t2: Out(W, Request)                     # T7 (waiting = 2: cars 21 and 22 still at the stop line; car 21 does not drive in at 42000, W is red)
+LaneOut(StopTimer(MaxGreen))            # T17 (n = 5 > 0: C -> Draining, holder = none); then W's Request: T21 (queue = [E, W]), no output
+In(E, Exited)                           # car 16 leaves at the east end, 42500 ms (32000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T19 (n 5 -> 4, C stays Draining)
+In(E, Exited)                           # car 17 leaves at the east end, 44500 ms (34000 + cross)
+Out(E, CarOut)                          # T10
+LaneOut(StopTimer(Cross))               # T19 (n 4 -> 3)
+In(E, Exited)                           # car 18 leaves at the east end, 46500 ms (36000 + cross)
+Out(E, CarOut)                          # T10
+LaneOut(StopTimer(Cross))               # T19 (n 3 -> 2)
+In(E, Exited)                           # car 19 leaves at the east end, 48500 ms (38000 + cross)
+Out(E, CarOut)                          # T10
+LaneOut(StopTimer(Cross))               # T19 (n 2 -> 1)
+In(E, Exited)                           # car 20 leaves at the east end, 50500 ms (40000 + cross)
+Out(E, CarOut)                          # T10
+LaneOut(StopTimer(Cross))               # T20 (n = 0), then choice: queue = [E, W]
+t3: LaneOut(Granted(E))                 # T24 (C -> Held, holder = E, queue = [W]); label for P4 on E's green (see below)
+LaneOut(StartTimer(MaxGreen, 30000))    # T24 (W waits in the queue)   P4: MAX_GREEN
+Out(E, Light(Green))  within 70000 of t1   # T3 (E: Requesting -> Green), ~50500 ms   P3: WAIT_LIMIT
+In(E, Entered)                          # car 23 drives in, 52500 ms (green at 50500 + headway)
+Out(E, CarIn)                           # T6 (waiting = 1: E -> Idle)
+Out(E, Light(Red))  within 30000 of t3  # T6, ~52500 ms   P4: MAX_GREEN (from E's green, later than W's Request t2)
+Out(E, Released)                        # T6
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none, queue = [W])
+In(W, Exited)                           # car 23 leaves at the west end, 63000 ms (52500 + cross)
+Out(W, CarOut)                          # T10 (W stays Requesting)
+LaneOut(StopTimer(Cross))               # T20 (n = 0), then choice: queue = [W]
+LaneOut(Granted(W))                     # T23 (C -> Held, holder = W, queue = [])
+Out(W, Light(Green))  within 70000 of t2   # T3 (W: Requesting -> Green), ~63000 ms   P3: WAIT_LIMIT
+In(W, Entered)                          # car 21 drives in, 65000 ms (green at 63000 + headway)
+Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+In(W, Entered)                          # car 22 drives in, 67000 ms (first in line at 65000 + headway)
+Out(W, CarIn)                           # T6 (waiting = 1: W -> Idle)
+Out(W, Light(Red))                      # T6
+Out(W, Released)                        # T6
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 2)   P5: CROSS_TIMEOUT
+LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none; green timer not running)
+In(E, Exited)                           # car 21 leaves at the east end, 75500 ms (65000 + cross)
+Out(E, CarOut)                          # T10 (E is Idle)
+LaneOut(StopTimer(Cross))               # T19 (n 2 -> 1)
+In(E, Exited)                           # car 22 leaves at the east end, 77500 ms (67000 + cross)
+Out(E, CarOut)                          # T10
+LaneOut(StopTimer(Cross))               # T20 (n = 0), then T22 (queue empty: C -> Free)
+# No final `...`: every timer has been stopped and no car is left, so nothing may follow (checked over QUIET).

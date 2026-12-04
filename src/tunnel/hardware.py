@@ -8,10 +8,11 @@ Messages between the cars and the hardware are not logged (SPEC.md Table 4).
 import queue
 from collections import deque
 from dataclasses import dataclass
+from enum import Enum, auto
 from typing import assert_never
 
 from tunnel.inbox import POLL, receive, send
-from tunnel.messages import Color, EndInput, Light, Sensor
+from tunnel.messages import Color, EndInput, Light, Sensor, SirenCommand
 from tunnel.run_context import RunContext
 
 
@@ -25,11 +26,19 @@ class HardwareConfig:
     """How long the first car in line takes to drive in once the light is green."""
 
 
+class Fault(Enum):
+    """What can go wrong with one car (TEST.md 3.2, "Faults, per car")."""
+
+    STUCK = auto()
+    """The car never leaves the tunnel: no `Exited` (E1)."""
+
+
 @dataclass(frozen=True)
 class Arrive:
     """Test driver -> hardware: a car reaches this end's stop line."""
 
     car: int
+    fault: Fault | None = None
 
 
 @dataclass(frozen=True)
@@ -61,7 +70,7 @@ class EndHardware:
         self._other: queue.Queue[HardwareInput] | None = None
         self._light = Color.RED
         self._green_at = 0.0
-        self._line: deque[int] = deque()
+        self._line: deque[Arrive] = deque()
         self._head_at = 0.0  # when the current first car in line became first
         self._exits: deque[tuple[float, int]] = deque()  # (exit time, car), in order
 
@@ -76,10 +85,10 @@ class EndHardware:
             match message:
                 case None:
                     pass  # no message: only the time moved on
-                case Arrive(car=car):
+                case Arrive():
                     if not self._line:
                         self._head_at = self._context.now()
-                    self._line.append(car)
+                    self._line.append(message)
                     send(self._controller, Sensor.CAR_WAITING)
                 case Light(color=color):
                     self._light = color
@@ -109,12 +118,36 @@ class EndHardware:
         now = self._context.now()
         entry = self._entry_time()
         if entry is not None and now >= entry:
+            # Times count from when the entry was due, not from when this thread
+            # woke up: otherwise each car's small delay adds to the next one's,
+            # and a long platoon drifts (S4: about 1 s of log time after 20 cars).
             car = self._line.popleft()
-            self._head_at = now
+            self._head_at = entry
             send(self._controller, Sensor.ENTERED)
             if self._other is None:
                 raise RuntimeError("hardware not connected to the other end")
-            send(self._other, Handover(car, now))
+            if car.fault is not Fault.STUCK:  # a stuck car never reaches the other end
+                send(self._other, Handover(car.car, entry))
         while self._exits and now >= self._exits[0][0]:
             self._exits.popleft()
             send(self._controller, Sensor.EXITED)
+
+
+class Siren:
+    """The fake siren (TEST.md 3.2): it only records that the alarm sounded.
+    The coordinator logs `LaneOut(Alarm)` when it sends the command (D9)."""
+
+    def __init__(self, inbox: "queue.Queue[SirenCommand]", context: RunContext) -> None:
+        self._inbox = inbox
+        self._context = context
+        self.sounding = False
+
+    def run(self) -> None:
+        while not self._context.stop.is_set():
+            match receive(self._inbox, POLL):
+                case None:
+                    pass
+                case SirenCommand.ALARM:
+                    self.sounding = True
+                case other:
+                    assert_never(other)

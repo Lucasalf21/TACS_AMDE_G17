@@ -11,10 +11,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from tunnel.end_controller import EndController
-from tunnel.hardware import Arrive, EndHardware, HardwareConfig, HardwareInput
+from tunnel.hardware import Arrive, EndHardware, Fault, HardwareConfig, HardwareInput, Siren
 from tunnel.inbox import new_inbox, send
 from tunnel.lane_coordinator import LaneCoordinator
-from tunnel.messages import End, EndInput, FromEnd
+from tunnel.messages import End, EndInput, FromEnd, SirenCommand
 from tunnel.run_context import RunContext
 from tunnel.times import Times
 
@@ -28,9 +28,9 @@ class System:
     hardware: dict[End, "queue.Queue[HardwareInput]"]
     threads: list[threading.Thread]
 
-    def arrive(self, end: End, car: int) -> None:
+    def arrive(self, end: End, car: int, fault: Fault | None = None) -> None:
         """A car reaches the stop line at `end` (the environment's only input)."""
-        send(self.hardware[end], Arrive(car))
+        send(self.hardware[end], Arrive(car, fault))
 
     def stop(self) -> None:
         """Set the stop flag and join every thread; fails if one does not end."""
@@ -61,8 +61,10 @@ def start(times: Times, config: HardwareConfig, context: RunContext) -> System:
     lane_inbox: queue.Queue[FromEnd] = new_inbox()
     end_inboxes: dict[End, queue.Queue[EndInput]] = {end: new_inbox() for end in End}
     hardware_inboxes: dict[End, queue.Queue[HardwareInput]] = {end: new_inbox() for end in End}
+    siren_inbox: queue.Queue[SirenCommand] = new_inbox()
 
-    coordinator = LaneCoordinator(times, lane_inbox, end_inboxes, context)
+    coordinator = LaneCoordinator(times, lane_inbox, end_inboxes, siren_inbox, context)
+    siren = Siren(siren_inbox, context)
     ends = {
         end: EndController(end, end_inboxes[end], hardware_inboxes[end], lane_inbox, context)
         for end in End
@@ -76,6 +78,7 @@ def start(times: Times, config: HardwareConfig, context: RunContext) -> System:
     threads = [_guarded(context, "coordinator", coordinator.run)]
     threads += [_guarded(context, f"end-{end}", ends[end].run) for end in End]
     threads += [_guarded(context, f"hardware-{end}", hardware[end].run) for end in End]
+    threads.append(_guarded(context, "siren", siren.run))
     for thread in threads:
         thread.start()
     return System(context, hardware_inboxes, threads)
