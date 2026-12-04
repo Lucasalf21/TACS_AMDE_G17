@@ -50,7 +50,7 @@ class LaneState:
 type Step = tuple[LaneState, list[LaneAction]]
 
 
-def step(state: LaneState, message: LaneInput, times: Times) -> Step:
+def step(state: LaneState, message: LaneInput, times: Times) -> Step:  # noqa: PLR0911
     """M2's decision function: no I/O, threads, clock or logging (D4).
     `times` is constant for a run; it gives the durations of StartTimer.
     One `case` and one `return` per transition, so it reads against Figure 6."""
@@ -67,6 +67,9 @@ def step(state: LaneState, message: LaneInput, times: Times) -> Step:
             # Implements: T17
             drained = replace(state, phase=LanePhase.DRAINING, holder=None)
             return drained, [StopTimer(Timer.MAX_GREEN)]
+        case LanePhase.DRAINING, FromEnd(end=d, report=EndReport.REQUEST) if d not in state.queue:
+            # Implements: T21, D7
+            return replace(state, queue=(*state.queue, d)), []
         case LanePhase.DRAINING, FromEnd(report=EndReport.CAR_OUT) if state.n > 1:
             # Implements: T19, D11
             return replace(state, n=state.n - 1), [StopTimer(Timer.CROSS)]
@@ -76,15 +79,23 @@ def step(state: LaneState, message: LaneInput, times: Times) -> Step:
             return empty, [StopTimer(Timer.CROSS), *actions]
         case _:
             # Ignored (D5): no output, no change of state.
-            # T14-T16, T18, T21, T23-T26 are added test-first (TEST.md 2: S3-S9).
+            # T14-T16, T18, T24-T26 are added test-first (TEST.md 2: S4-S9).
             return state, []
 
 
 def _empty(state: LaneState) -> Step:
     """The choice `empty` of M2: no holder and no car inside."""
-    # Implements: T22 (T23, T24 come with S3, S4; until then nothing queues an end)
-    assert not state.queue, "T23/T24 not implemented yet"
-    return LaneState(LanePhase.FREE), []
+    match state.queue:
+        case ():
+            # Implements: T22
+            return LaneState(LanePhase.FREE), []
+        case (d,):
+            # Implements: T23, D7
+            held = LaneState(LanePhase.HELD, holder=d, n=state.n, queue=())
+            return held, [ToEnd(d, LaneCommand.GRANTED)]
+        case _:
+            # T24 (both ends queued) comes with S4. Fail loudly until then.
+            raise NotImplementedError(f"T24 not implemented yet: queue = {state.queue}")
 
 
 class LaneCoordinator:

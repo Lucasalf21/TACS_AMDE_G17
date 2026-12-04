@@ -171,6 +171,10 @@ it. A driver who finds the light green drives in without stopping (J2).*
   (P3, P4).
 - The lights and the siren do what they are told. Sensor events from one end
   reach that end in the order they happened.
+- Messages from one component to another arrive in the order they were sent
+  (each inbox is a FIFO queue, §3.1). For example, an end's `CarIn` always
+  reaches the coordinator before the `Released` that follows it (T6). There
+  is no order between messages from different senders (D7).
 - Cars only drive through the tunnel. Nobody stops or turns back inside it,
   except a stuck car (E1).
 

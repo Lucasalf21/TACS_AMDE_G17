@@ -62,14 +62,14 @@ transitions that no earlier scenario covers.
 | # | Scenario | Inputs | What must happen | Checks | Transitions added |
 |---|---|---|---|---|---|
 | S1 | One car, W→E, tunnel empty (main scenario, SPEC.md Figure 4) | `car 1 at 0 from w` | W green at once; car enters at 2000; W red and releases; car leaves at E at 12500; lane free | J1, P1, P2 | T1, T3, T6, T10, T12, T13, T17, T20, T22 |
-| S2 | Platoon W→E, cars arriving while green | `car 1 at 0 from w`, `car 2 at 1000 from w`, `car 3 at 3000 from w` | W stays green for all three (entries at 2000, 4000, 6000), releases after the third; lane free after the third exit (16500) | J2, P2 | T4, T5, T19 |
+| S2 | Platoon W→E, cars arriving while green | `car 1 at 0 from w`, `car 2 at 1000 from w`, `car 3 at 3000 from w` | W stays green for all three (entries at 2000, 4000, 6000), releases after the third; lane free after the third exit (16500) | J2, P1, P2 | T4, T5, T19 |
 | S3 | Car waits at E while a W car is inside | `car 1 at 0 from w`, `car 2 at 5000 from e` | E queued while draining; E green only after car 1 has left (12500); car 2 crosses | J3, P1, P2, P3 | T21, T23 |
-| S4 | Continuous W traffic, a car waits at E | `car 1 at 0 from w`, `cars 2-22 at 1000 every 2000 from w`, `car 23 at 11500 from e` | W revoked 30 s after E's request (41500), not before; W asks again; E green after the drain, within 70 s of its request; then W again | A1, J2, J3, P3, P4 (both bounds), P2 | T2, T7, T14, T15, T16, T24 |
-| S5 | Race: both ends at the same moment (run 10 times) | `car 1 at 0 from w`, `car 2 at 0 from e` | either W or E is served first (D7), the other after the drain; never both green | A2, P1, P2, P3 | — |
-| S6 | Stuck car | `car 1 at 0 from w stuck`, `car 2 at 25000 from e` | alarm at exactly `CROSS_TIMEOUT` after car 1 entered (22000), both red; car 2 never gets green | E1, P5 (both bounds), P7 | T11, T25 |
-| S7 | Red-light runner, after waiting | `car 1 at 0 from w`, `car 2 at 5000 from e runs_red 1000` | car 2 waits (E requesting), then enters on red at 6000: `Violation`, alarm, both red; nothing green afterwards | E2, P6, P7 | T9, T26 |
-| S8 | Stalled car at the green end | `car 1 at 0 from w stall`, `car 2 at 5000 from e` | W green but car 1 never enters; W revoked at 35000 with the tunnel empty; E green at once; W green again after car 2 has left | A1, P3, P4 | T18 |
-| S9 | Red-light runner missed by the waiting sensor | `car 1 at 0 from e sneaks` | car 1 enters at an idle red end: `Violation`, alarm, both red | E2, P6, P7 | T8 |
+| S4 | Continuous W traffic, a car waits at E | `car 1 at 0 from w`, `cars 2-22 at 1000 every 2000 from w`, `car 23 at 11500 from e` | W revoked 30 s after E's request (41500), not before; W asks again; E green after the drain, within 70 s of its request; then W again | A1, J2, J3, P1, P2, P3, P4 (both bounds) | T2, T7, T14, T15, T16, T24 |
+| S5 | Race: both ends at the same moment (run 10 times) | `car 1 at 0 from w`, `car 2 at 0 from e` | either W or E is served first (D7), the other after the drain; never both green | A2, J1, J3, P1, P2, P3 | — |
+| S6 | Stuck car | `car 1 at 0 from w stuck`, `car 2 at 25000 from e` | alarm at exactly `CROSS_TIMEOUT` after car 1 entered (22000), both red; car 2 never gets green | E1, P1, P5 (both bounds), P7 | T11, T25 |
+| S7 | Red-light runner, after waiting | `car 1 at 0 from w`, `car 2 at 5000 from e runs_red 1000` | car 2 waits (E requesting), then enters on red at 6000: `Violation`, alarm, both red; nothing green afterwards | E2, P1, P6, P7 | T9, T26 |
+| S8 | Stalled car at the green end | `car 1 at 0 from w stall`, `car 2 at 5000 from e` | W green but car 1 never enters; W revoked at 35000 with the tunnel empty; E green at once; W green again after car 2 has left | A1, P1, P2, P3, P4 | T18 |
+| S9 | Red-light runner missed by the waiting sensor | `car 1 at 0 from e sneaks` | car 1 enters at an idle red end: `Violation`, alarm, both red | E2, P1, P6, P7 | T8 |
 
 All 26 transitions are covered (T1–T11 of M1, T12–T26 of M2). A scenario that
 fails unexpectedly is reduced and added as a regression scenario (S10, …).
@@ -128,6 +128,14 @@ the scenario challenges the property and the test checks it on the log
 > behind each line of the expected log; correct this matrix if it disagrees.
 > In S5, T15 is exercised in whichever order wins; T21 is not, since the lane
 > is still held when the second request arrives.
+>
+> Some scenarios challenge a property only weakly. In S1, S2 and S9 only one
+> end is ever active, so P1 and P2 are checked on the log, but nothing
+> pushes against them. In S2 the only `Light(Green)` comes at 0 ms with the
+> tunnel empty; what S2 really checks is J2 and D8 (W stays green through the
+> platoon, and releases only after the last waiting car has entered). P2's
+> real challenges are S3, S4, S5 and S8, where an end waits while cars are
+> inside.
 
 ## 3. Test implementation
 
@@ -167,7 +175,8 @@ it is part of the test.
   - On an arrival it sends `CarWaiting`, except for a `sneaks` car.
   - While its light is green, the first car in line drives in `headway` ms
     after the later of two moments: the light turning green, and the car
-    becoming first in line. The hardware then sends `Entered` and hands the
+    becoming first in line (its arrival if no car is ahead of it, otherwise
+    the moment the car ahead of it drives in). The hardware then sends `Entered` and hands the
     car to the other end's hardware.
   - That end's hardware sends `Exited` `cross` ms later.
 - **Faults, per car.**

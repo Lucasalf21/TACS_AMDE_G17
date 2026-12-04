@@ -1,0 +1,30 @@
+# S3: a car waits at E while a W car is inside (J3, P1, P2, P3; adds T21, T23)
+# Derived from SPEC.md (Table 4, M1, M2, P3) and TEST.md 3.2 (headway = 2000, cross = 10500).
+# P2 is checked by the order: E's Light(Green) comes only after car 1's CarOut.
+# P3 is bounded from E's Request to E's Light(Green).
+In(W, CarWaiting)                       # car 1 at the west stop line, 0 ms
+Out(W, Request)                         # T1 (W: Idle -> Requesting, waiting = 1)
+LaneOut(Granted(W))                     # T12 (C: Free -> Held, holder = W)
+Out(W, Light(Green))                    # T3 (W: Requesting -> Green), ~0 ms
+In(W, Entered)                          # car 1 drives in, 2000 ms (green at 0 + headway)
+Out(W, CarIn)                           # T6 (waiting = 1: W -> Idle)
+Out(W, Light(Red))                      # T6
+Out(W, Released)                        # T6
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none)
+In(E, CarWaiting)                       # car 2 at the east stop line, 5000 ms
+t1: Out(E, Request)                     # T1 (E: Idle -> Requesting); C: T21 (Draining, queue = [E]), no output
+In(E, Exited)                           # car 1 leaves at the east end, 12500 ms (2000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T20 (n = 0), then choice: queue = [E]
+LaneOut(Granted(E))                     # T23 (C -> Held, holder = E, queue = [])
+Out(E, Light(Green))  within 70000 of t1   # T3 (E: Requesting -> Green), ~12500 ms   P3: WAIT_LIMIT
+In(E, Entered)                          # car 2 drives in, 14500 ms (green at 12500 + headway)
+Out(E, CarIn)                           # T6 (waiting = 1: E -> Idle)
+Out(E, Light(Red))                      # T6
+Out(E, Released)                        # T6
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none)
+In(W, Exited)                           # car 2 leaves at the west end, 25000 ms (14500 + cross)
+Out(W, CarOut)                          # T10
+LaneOut(StopTimer(Cross))               # T20 (n = 0), then T22 (queue empty: C -> Free)
