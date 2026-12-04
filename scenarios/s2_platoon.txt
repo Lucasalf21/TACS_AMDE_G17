@@ -1,0 +1,4 @@
+# S2: platoon west to east, cars arriving while green (J2, P2; adds T4, T5, T19)
+car 1 at 0 from w
+car 2 at 1000 from w
+car 3 at 3000 from w

@@ -52,7 +52,8 @@ type Step = tuple[LaneState, list[LaneAction]]
 
 def step(state: LaneState, message: LaneInput, times: Times) -> Step:
     """M2's decision function: no I/O, threads, clock or logging (D4).
-    `times` is constant for a run; it gives the durations of StartTimer."""
+    `times` is constant for a run; it gives the durations of StartTimer.
+    One `case` and one `return` per transition, so it reads against Figure 6."""
     match state.phase, message:
         case LanePhase.FREE, FromEnd(end=d, report=EndReport.REQUEST):
             # Implements: T12
@@ -66,13 +67,16 @@ def step(state: LaneState, message: LaneInput, times: Times) -> Step:
             # Implements: T17
             drained = replace(state, phase=LanePhase.DRAINING, holder=None)
             return drained, [StopTimer(Timer.MAX_GREEN)]
+        case LanePhase.DRAINING, FromEnd(report=EndReport.CAR_OUT) if state.n > 1:
+            # Implements: T19, D11
+            return replace(state, n=state.n - 1), [StopTimer(Timer.CROSS)]
         case LanePhase.DRAINING, FromEnd(report=EndReport.CAR_OUT) if state.n == 1:
             # Implements: T20, D11
             empty, actions = _empty(replace(state, n=0))
             return empty, [StopTimer(Timer.CROSS), *actions]
         case _:
             # Ignored (D5): no output, no change of state.
-            # T14-T16, T18, T19, T21, T23-T26 are added test-first (TEST.md 2: S2-S9).
+            # T14-T16, T18, T21, T23-T26 are added test-first (TEST.md 2: S3-S9).
             return state, []
 
 

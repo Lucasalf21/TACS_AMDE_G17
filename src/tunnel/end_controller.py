@@ -40,8 +40,9 @@ class EndState:
     >= 1 in Requesting and Green, 0 in Idle)."""
 
 
-def step(state: EndState, message: EndInput) -> tuple[EndState, list[EndAction]]:
-    """M1's decision function: no I/O, threads, clock or logging (D4)."""
+def step(state: EndState, message: EndInput) -> tuple[EndState, list[EndAction]]:  # noqa: PLR0911
+    """M1's decision function: no I/O, threads, clock or logging (D4).
+    One `case` and one `return` per transition, so it reads against Figure 5."""
     match state.phase, message:
         case EndPhase.IDLE, Sensor.CAR_WAITING:
             # Implements: T1
@@ -49,6 +50,12 @@ def step(state: EndState, message: EndInput) -> tuple[EndState, list[EndAction]]
         case EndPhase.REQUESTING, LaneCommand.GRANTED:
             # Implements: T3
             return EndState(EndPhase.GREEN, state.waiting), [Light(Color.GREEN)]
+        case EndPhase.GREEN, Sensor.CAR_WAITING:
+            # Implements: T4
+            return EndState(EndPhase.GREEN, state.waiting + 1), []
+        case EndPhase.GREEN, Sensor.ENTERED if state.waiting > 1:
+            # Implements: T5
+            return EndState(EndPhase.GREEN, state.waiting - 1), [EndReport.CAR_IN]
         case EndPhase.GREEN, Sensor.ENTERED if state.waiting == 1:
             # Implements: T6, D8
             actions: list[EndAction] = [EndReport.CAR_IN, Light(Color.RED), EndReport.RELEASED]
@@ -58,7 +65,7 @@ def step(state: EndState, message: EndInput) -> tuple[EndState, list[EndAction]]
             return state, [EndReport.CAR_OUT]
         case _:
             # Ignored (D5): logged by the thread, no output, no change of state.
-            # T2, T4, T5, T7, T8, T9 and T11 are added test-first (TEST.md 2: S2-S9).
+            # T2, T7, T8, T9 and T11 are added test-first (TEST.md 2: S3-S9).
             return state, []
 
 
