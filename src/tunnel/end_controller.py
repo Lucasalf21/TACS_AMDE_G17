@@ -47,6 +47,9 @@ def step(state: EndState, message: EndInput) -> tuple[EndState, list[EndAction]]
         case EndPhase.IDLE, Sensor.CAR_WAITING:
             # Implements: T1
             return EndState(EndPhase.REQUESTING, 1), [EndReport.REQUEST]
+        case EndPhase.REQUESTING, Sensor.CAR_WAITING:
+            # Implements: T2
+            return EndState(EndPhase.REQUESTING, state.waiting + 1), []
         case EndPhase.REQUESTING, LaneCommand.GRANTED:
             # Implements: T3
             return EndState(EndPhase.GREEN, state.waiting), [Light(Color.GREEN)]
@@ -72,8 +75,7 @@ def step(state: EndState, message: EndInput) -> tuple[EndState, list[EndAction]]
             return state, [EndReport.CAR_OUT]
         case _:
             # Ignored (D5): logged by the thread, no output, no change of state.
-            # T8 and T9 are added test-first (TEST.md 2: S7, S9). T2 has no
-            # scenario yet: S4 does not reach it (see AGENT_LOG).
+            # T8 and T9 are added test-first (TEST.md 2: S7, S9).
             return state, []
 
 

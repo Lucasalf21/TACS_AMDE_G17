@@ -64,15 +64,23 @@ transitions that no earlier scenario covers.
 | S1 | One car, W→E, tunnel empty (main scenario, SPEC.md Figure 4) | `car 1 at 0 from w` | W green at once; car enters at 2000; W red and releases; car leaves at E at 12500; lane free | J1, P1, P2 | T1, T3, T6, T10, T12, T13, T17, T20, T22 |
 | S2 | Platoon W→E, cars arriving while green | `car 1 at 0 from w`, `car 2 at 1000 from w`, `car 3 at 3000 from w` | W stays green for all three (entries at 2000, 4000, 6000), releases after the third; lane free after the third exit (16500) | J2, P1, P2 | T4, T5, T19 |
 | S3 | Car waits at E while a W car is inside | `car 1 at 0 from w`, `car 2 at 5000 from e` | E queued while draining; E green only after car 1 has left (12500); car 2 crosses | J3, P1, P2, P3 | T21, T23 |
-| S4 | Continuous W traffic, a car waits at E | `car 1 at 0 from w`, `cars 2-22 at 1000 every 2000 from w`, `car 23 at 11500 from e` | W revoked 30 s after E's request (41500), not before; W asks again; E green after the drain, within 70 s of its request; then W again | A1, J2, J3, P1, P2, P3, P4 (both bounds) | T2, T7, T14, T15, T16, T24 |
+| S4 | Continuous W traffic, a car waits at E | `car 1 at 0 from w`, `cars 2-22 at 1000 every 2000 from w`, `car 23 at 11500 from e` | W revoked 30 s after E's request (41500), not before; W asks again; E green after the drain, within 70 s of its request; then W again | A1, J2, J3, P1, P2, P3, P4 (both bounds) | T7, T14, T15, T16, T24 |
 | S5 | Race: both ends at the same moment (run 10 times) | `car 1 at 0 from w`, `car 2 at 0 from e` | either W or E is served first (D7), the other after the drain; never both green | A2, J1, J3, P1, P2, P3 | — |
 | S6 | Stuck car | `car 1 at 0 from w stuck`, `car 2 at 25000 from e` | alarm at exactly `CROSS_TIMEOUT` after car 1 entered (22000), both red; car 2 never gets green | E1, P1, P5 (both bounds), P7 | T11, T25 |
 | S7 | Red-light runner, after waiting | `car 1 at 0 from w`, `car 2 at 5000 from e runs_red 1000` | car 2 waits (E requesting), then enters on red at 6000: `Violation`, alarm, both red; nothing green afterwards | E2, P1, P6, P7 | T9, T26 |
 | S8 | Stalled car at the green end | `car 1 at 0 from w stall`, `car 2 at 5000 from e` | W green but car 1 never enters; W revoked at 35000 with the tunnel empty; E green at once; W green again after car 2 has left | A1, P1, P2, P3, P4 | T18 |
 | S9 | Red-light runner missed by the waiting sensor | `car 1 at 0 from e sneaks` | car 1 enters at an idle red end: `Violation`, alarm, both red | E2, P1, P6, P7 | T8 |
+| S10 | Two cars wait at a red end while the lane drains | `car 1 at 0 from e`, `car 2 at 5000 from w`, `car 3 at 7000 from w` | W asks at 5000 and counts car 3 while still red; W green once car 1 has left (12500); both W cars cross under that green (entries at 14500, 16500), W releases after the second | J2, J3, P1, P2, P3 | T2 |
+| S11 | Stuck car with another car behind it (regression: alarm timers) | `car 1 at 0 from w stuck`, `car 2 at 1000 from w` | both cars enter (2000, 4000); car 1 never leaves, so car 2 cannot either; alarm at 22000; no further `Timeout(Cross)` for car 2 (its deadline is cleared) | E1, P1, P5 (both bounds), P7 | — |
 
 All 26 transitions are covered (T1–T11 of M1, T12–T26 of M2). A scenario that
-fails unexpectedly is reduced and added as a regression scenario (S10, …).
+fails unexpectedly is reduced and added as a regression scenario.
+
+- **S10** was added when deriving S4's expected log showed that S4 never
+  reaches T2: its last west car arrives at 41000, before W asks again at 41500.
+- **S11** is a regression scenario for a gap found in the review of T25: with
+  more than one car inside, the alarm must stop every cross deadline, not only
+  the one that fired (SPEC §3.3, notes on M2).
 
 ### Traceability matrix
 
@@ -80,48 +88,48 @@ fails unexpectedly is reduced and added as a regression scenario (S10, …).
 the scenario challenges the property and the test checks it on the log
 (P1, P2 and P7 are also checked over every whole log).
 
-| Item | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 |
-|---|---|---|---|---|---|---|---|---|---|
-| J1 | X | | | | X | | | | |
-| J2 | | X | | X | | | | | |
-| J3 | | | X | X | X | | | | |
-| A1 | | | | X | | | | X | |
-| A2 | | | | | X | | | | |
-| E1 | | | | | | X | | | |
-| E2 | | | | | | | X | | X |
-| P1 | X | X | X | X | X | X | X | X | X |
-| P2 | X | X | X | X | X | | | X | |
-| P3 | | | X | X | X | | | X | |
-| P4 | | | | X | | | | X | |
-| P5 | | | | | | X | | | |
-| P6 | | | | | | | X | | X |
-| P7 | | | | | | X | X | | X |
-| T1 | X | X | X | X | X | X | X | X | |
-| T2 | | | | X | | | | | |
-| T3 | X | X | X | X | X | X | X | X | |
-| T4 | | X | | X | | | | | |
-| T5 | | X | | X | | | | | |
-| T6 | X | X | X | X | X | X | X | X | |
-| T7 | | | | X | | | | X | |
-| T8 | | | | | | | | | X |
-| T9 | | | | | | | X | | |
-| T10 | X | X | X | X | X | | | X | |
-| T11 | | | | | | X | X | | X |
-| T12 | X | X | X | X | X | X | X | X | |
-| T13 | X | X | X | X | X | X | X | X | |
-| T14 | | | | X | | | | | |
-| T15 | | | | X | X | | | X | |
-| T16 | | | | X | | | | X | |
-| T17 | X | X | X | X | X | X | X | X | |
-| T18 | | | | | | | | X | |
-| T19 | | X | | X | | | | | |
-| T20 | X | X | X | X | X | | | X | |
-| T21 | | | X | X | | | X | | |
-| T22 | X | X | X | X | X | | | | |
-| T23 | | | X | X | X | | | X | |
-| T24 | | | | X | | | | | |
-| T25 | | | | | | X | | | |
-| T26 | | | | | | | X | | X |
+| Item | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 | S10 | S11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| J1 | X | | | | X | | | | | | |
+| J2 | | X | | X | | | | | | X | |
+| J3 | | | X | X | X | | | | | X | |
+| A1 | | | | X | | | | X | | | |
+| A2 | | | | | X | | | | | | |
+| E1 | | | | | | X | | | | | X |
+| E2 | | | | | | | X | | X | | |
+| P1 | X | X | X | X | X | X | X | X | X | X | X |
+| P2 | X | X | X | X | X | | | X | | X | |
+| P3 | | | X | X | X | | | X | | X | |
+| P4 | | | | X | | | | X | | | |
+| P5 | | | | | | X | | | | | X |
+| P6 | | | | | | | X | | X | | |
+| P7 | | | | | | X | X | | X | | X |
+| T1 | X | X | X | X | X | X | X | X | | X | X |
+| T2 | | | | | | | | | | X | |
+| T3 | X | X | X | X | X | X | X | X | | X | X |
+| T4 | | X | | X | | | | | | | X |
+| T5 | | X | | X | | | | | | X | X |
+| T6 | X | X | X | X | X | X | X | X | | X | X |
+| T7 | | | | X | | | | X | | | |
+| T8 | | | | | | | | | X | | |
+| T9 | | | | | | | X | | | | |
+| T10 | X | X | X | X | X | | | X | | X | |
+| T11 | | | | | | X | X | | X | | X |
+| T12 | X | X | X | X | X | X | X | X | | X | X |
+| T13 | X | X | X | X | X | X | X | X | | X | X |
+| T14 | | | | X | | | | | | | |
+| T15 | | | | X | X | | | X | | | |
+| T16 | | | | X | | | | X | | | |
+| T17 | X | X | X | X | X | X | X | X | | X | X |
+| T18 | | | | | | | | X | | | |
+| T19 | | X | | X | | | | | | X | |
+| T20 | X | X | X | X | X | | | X | | X | |
+| T21 | | | X | X | | | X | | | X | |
+| T22 | X | X | X | X | X | | | | | X | |
+| T23 | | | X | X | X | | | X | | X | |
+| T24 | | | | X | | | | | | | |
+| T25 | | | | | | X | | | | | X |
+| T26 | | | | | | | X | | X | | |
 
 > The rows for S4, S5 and S8 were worked out by hand from M1 and M2. The
 > `derive-expected-log` session must confirm them, citing the transition
@@ -180,7 +188,9 @@ it is part of the test.
     car to the other end's hardware.
   - That end's hardware sends `Exited` `cross` ms later.
 - **Faults, per car.**
-  - `stuck`: the car never leaves, so there is no `Exited`.
+  - `stuck`: the car never leaves, so there is no `Exited`. Cars do not
+    overtake (SPEC §2.4), so no car that entered behind it, in the same
+    direction, leaves either.
   - `stall`: the car never drives in, and blocks the line.
   - `runs_red <ms>`: the car drives in `<ms>` after arriving, whatever the light.
   - `sneaks`: no `CarWaiting` is sent, and the car drives in at once,

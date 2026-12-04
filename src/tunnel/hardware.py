@@ -5,6 +5,7 @@ controller only through the end's inbox.
 Messages between the cars and the hardware are not logged (SPEC.md Table 4).
 """
 
+import math
 import queue
 from collections import deque
 from dataclasses import dataclass
@@ -48,6 +49,8 @@ class Handover:
 
     car: int
     entered_at: float
+    stuck: bool = False
+    """The car never comes out, and blocks every car behind it (no overtaking)."""
 
 
 type HardwareInput = Light | Arrive | Handover
@@ -94,8 +97,11 @@ class EndHardware:
                     self._light = color
                     if color is Color.GREEN:
                         self._green_at = self._context.now()
-                case Handover(car=car, entered_at=entered_at):
-                    self._exits.append((entered_at + self._config.cross_ms / 1000, car))
+                case Handover(car=car, entered_at=entered_at, stuck=stuck):
+                    # A stuck car's exit never comes, and the exits are played in
+                    # order, so no car behind it comes out either (SPEC 2.4).
+                    exit_at = math.inf if stuck else entered_at + self._config.cross_ms / 1000
+                    self._exits.append((exit_at, car))
                 case _:
                     assert_never(message)
             self._play_cars()
@@ -126,8 +132,7 @@ class EndHardware:
             send(self._controller, Sensor.ENTERED)
             if self._other is None:
                 raise RuntimeError("hardware not connected to the other end")
-            if car.fault is not Fault.STUCK:  # a stuck car never reaches the other end
-                send(self._other, Handover(car.car, entry))
+            send(self._other, Handover(car.car, entry, stuck=car.fault is Fault.STUCK))
         while self._exits and now >= self._exits[0][0]:
             self._exits.popleft()
             send(self._controller, Sensor.EXITED)

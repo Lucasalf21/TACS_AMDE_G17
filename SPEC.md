@@ -285,6 +285,7 @@ log follows causality and the expected logs are deterministic.
 | `Alarm` | coordinator → siren | sound the siren | `LaneOut(Alarm)` |
 | `StartTimer(Cross, ms)` | coordinator → its cross timer | add a deadline `ms` from now (one per car inside, FIFO) (D11) | `LaneOut(StartTimer(Cross, 20000))` |
 | `StopTimer(Cross)` | coordinator → its cross timer | remove the oldest deadline (the car that left) | `LaneOut(StopTimer(Cross))` |
+| `ClearTimer(Cross)` | coordinator → its cross timer | remove every deadline: the alarm has latched, and no car is waited for any more (T25, T26) | `LaneOut(ClearTimer(Cross))` |
 | `Timeout(Cross)` | cross timer → coordinator | the oldest deadline passed: a car is late | `LaneIn(Timeout(Cross))` |
 | `StartTimer(MaxGreen, ms)` | coordinator → its green timer | start (or restart) the `MAX_GREEN` timer | `LaneOut(StartTimer(MaxGreen, 30000))` |
 | `StopTimer(MaxGreen)` | coordinator → its green timer | stop it; nothing happens if it is not running | `LaneOut(StopTimer(MaxGreen))` |
@@ -427,8 +428,8 @@ stateDiagram-v2
         empty --> Held: T23 [queue = d] / holder = d, queue = [], Granted(d)
         empty --> Held: T24 [queue = d, e] / holder = d, queue = [e], Granted(d), StartTimer(MaxGreen)
     }
-    Operating --> Alarm: T25 Timeout(Cross) / StopTimer(MaxGreen), AllRed(W), AllRed(E), Alarm
-    Operating --> Alarm: T26 Violation(d) / StopTimer(Cross), StopTimer(MaxGreen), AllRed(W), AllRed(E), Alarm
+    Operating --> Alarm: T25 Timeout(Cross) / ClearTimer(Cross), StopTimer(MaxGreen), AllRed(W), AllRed(E), Alarm
+    Operating --> Alarm: T26 Violation(d) / ClearTimer(Cross), StopTimer(MaxGreen), AllRed(W), AllRed(E), Alarm
 ```
 **Figure 6.** *State machine M2, of the lane coordinator, with transitions T12
 to T26. `empty` is a choice, reached when the lane has no holder and no car
@@ -443,7 +444,10 @@ Notes:
 - In T18, `n = 0` at a release happens only after a `Revoke`, when no car
   entered during the green. After T6, the car that just entered is still
   inside.
-- T25 stops only the green timer: the cross timer has just fired. T26 stops both.
+- T25 and T26 stop every timer, so that none runs in `Alarm` (D10). The
+  deadline that fired in T25 is only the oldest one: with more than one car
+  inside, the others are still pending, so `ClearTimer(Cross)` removes them
+  all, and not `StopTimer(Cross)`, which removes only the oldest (S11).
 
 Ignored messages (D5):
 - `Request` from the holder, or from an end already in the queue.
@@ -528,7 +532,7 @@ imports `hardware` only for the type of the hardware's inbox.*
 | D7 | *draft* Requests are served first come, first served: in the order they reach the coordinator's inbox | the single inbox already orders them; no extra state. S5 accepts either order (`or`) |
 | D8 | *draft* An end gives the lane back as soon as no car is waiting at it (T6), not only on `Revoke` | an idle end never holds the lane; `MAX_GREEN` only matters under continuous traffic |
 | D9 | *draft* Each message is logged once: hardware events by the receiving end, messages between components by the sender, timeouts by their owner. A transition's outputs are logged before they are sent | the actual log follows causality, so expected logs need `or` only for real races |
-| D10 | *draft* The alarm is latched: all red, siren on, every later event ignored, until the system is restarted (recovery excluded, §2.4) | smallest safe model; same choice as the airlock's latched fault |
-| D11 | *draft* `CROSS_TIMEOUT` follows the oldest car inside: one deadline per car, kept FIFO by the cross timer (`StartTimer(Cross)` per entry, `StopTimer(Cross)` per exit) | single lane with no overtaking means cars leave in the order they entered; the decision function stays clock-free and the log deterministic |
+| D10 | *draft* The alarm is latched: all red, siren on, every timer stopped (`ClearTimer(Cross)`, `StopTimer(MaxGreen)`), every later event ignored, until the system is restarted (recovery excluded, §2.4) | smallest safe model; same choice as the airlock's latched fault |
+| D11 | *draft* `CROSS_TIMEOUT` follows the oldest car inside: one deadline per car, kept FIFO by the cross timer (`StartTimer(Cross)` per entry, `StopTimer(Cross)` per exit, `ClearTimer(Cross)` when the alarm latches) | single lane with no overtaking means cars leave in the order they entered; the decision function stays clock-free and the log deterministic |
 | D12 | *draft* An end that detects a car entering on red reports `Violation`; only the coordinator drives the alarm | one owner for the alarm; the end is the one that knows its light |
 | D13 | *draft* The lane is granted only when it is empty (`n = 0`), even to the end the cars inside came from | one simple rule makes P2 hold and keeps M2 small (no "same direction" case) |

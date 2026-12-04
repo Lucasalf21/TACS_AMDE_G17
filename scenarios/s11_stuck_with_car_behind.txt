@@ -1,0 +1,3 @@
+# S11: regression, a stuck car with another car behind it; the alarm clears every cross deadline (E1, P1, P5, P7)
+car 1 at 0 from w stuck
+car 2 at 1000 from w

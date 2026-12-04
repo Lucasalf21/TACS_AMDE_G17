@@ -8,6 +8,8 @@
 # The two ends handle AllRed on their own threads at the same moment (22000),
 # so their Light(Red) lines may come in either order: two alternatives,
 # written as whole logs, identical except for those two lines.
+# Updated for the SPEC change to T25 (Figure 6, Table 4, D10, D11): T25 now
+# clears every cross deadline first, ClearTimer(Cross), before StopTimer(MaxGreen).
 In(W, CarWaiting)                       # car 1 at the west stop line, 0 ms
 Out(W, Request)                         # T1 (W: Idle -> Requesting, waiting = 1)
 LaneOut(Granted(W))                     # T12 (C: Free -> Held, holder = W)
@@ -19,7 +21,8 @@ Out(W, Released)                        # T6
 LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
 LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none)
 LaneIn(Timeout(Cross))  after 20000 of t1  within 20000 of t1   # car 1 stuck, no Exited; 22000 ms   P5: CROSS_TIMEOUT (both bounds)
-LaneOut(StopTimer(MaxGreen))            # T25 (C: Operating -> Alarm)
+LaneOut(ClearTimer(Cross))              # T25 (C: Operating -> Alarm)
+LaneOut(StopTimer(MaxGreen))            # T25
 LaneOut(AllRed(W))                      # T25
 LaneOut(AllRed(E))                      # T25
 LaneOut(Alarm)                          # T25 (siren on)
@@ -38,7 +41,8 @@ Out(W, Released)                        # T6
 LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
 LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none)
 LaneIn(Timeout(Cross))  after 20000 of t1  within 20000 of t1   # car 1 stuck, no Exited; 22000 ms   P5: CROSS_TIMEOUT (both bounds)
-LaneOut(StopTimer(MaxGreen))            # T25 (C: Operating -> Alarm)
+LaneOut(ClearTimer(Cross))              # T25 (C: Operating -> Alarm)
+LaneOut(StopTimer(MaxGreen))            # T25
 LaneOut(AllRed(W))                      # T25
 LaneOut(AllRed(E))                      # T25
 LaneOut(Alarm)                          # T25 (siren on)

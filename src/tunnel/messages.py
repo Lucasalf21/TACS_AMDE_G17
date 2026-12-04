@@ -118,6 +118,16 @@ class StopTimer:
 
 
 @dataclass(frozen=True)
+class ClearTimer:
+    """Coordinator -> its timer: remove every deadline (the alarm latched, D10)."""
+
+    timer: Timer
+
+    def __str__(self) -> str:
+        return f"ClearTimer({self.timer})"
+
+
+@dataclass(frozen=True)
 class Timeout:
     """Timer -> coordinator: the oldest deadline passed."""
 
@@ -130,4 +140,4 @@ class Timeout:
 type EndInput = Sensor | LaneCommand
 type EndAction = Light | EndReport
 type LaneInput = FromEnd | Timeout
-type LaneAction = ToEnd | StartTimer | StopTimer | SirenCommand
+type LaneAction = ToEnd | StartTimer | StopTimer | ClearTimer | SirenCommand

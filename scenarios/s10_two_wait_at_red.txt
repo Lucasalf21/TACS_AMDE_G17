@@ -1,0 +1,4 @@
+# S10: two cars wait at a red end while the lane drains (J2, J3, P1, P2, P3; adds T2)
+car 1 at 0 from e
+car 2 at 5000 from w
+car 3 at 7000 from w

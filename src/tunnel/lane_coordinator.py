@@ -13,6 +13,7 @@ from typing import assert_never
 
 from tunnel.inbox import POLL, receive, send
 from tunnel.messages import (
+    ClearTimer,
     End,
     EndInput,
     EndReport,
@@ -94,8 +95,10 @@ def step(state: LaneState, message: LaneInput, times: Times) -> Step:  # noqa: P
             empty, actions = _empty(replace(state, n=0), times)
             return empty, [StopTimer(Timer.CROSS), *actions]
         case LanePhase.FREE | LanePhase.HELD | LanePhase.DRAINING, Timeout(timer=Timer.CROSS):
-            # Implements: T25, P5, D10 (the cross timer has just fired: stop only the green one)
+            # Implements: T25, P5, D10 (every timer stops: the deadline that fired was
+            # only the oldest, so ClearTimer(Cross) removes the other cars' ones, S11)
             return LaneState(LanePhase.ALARM, state.holder, state.n, state.queue), [
+                ClearTimer(Timer.CROSS),
                 StopTimer(Timer.MAX_GREEN),
                 ToEnd(End.W, LaneCommand.ALL_RED),
                 ToEnd(End.E, LaneCommand.ALL_RED),
@@ -172,6 +175,8 @@ class LaneCoordinator:
                     self._start_timer(timer, self._context.now() + ms / 1000)
                 case StopTimer(timer=timer):
                     self._stop_timer(timer)
+                case ClearTimer(timer=timer):
+                    self._clear_timer(timer)
                 case SirenCommand():
                     send(self._siren, action)
                 case _:
@@ -192,6 +197,16 @@ class LaneCoordinator:
             case Timer.CROSS:
                 if self._cross:
                     self._cross.popleft()
+            case Timer.MAX_GREEN:
+                self._max_green = None
+            case _:
+                assert_never(timer)
+
+    def _clear_timer(self, timer: Timer) -> None:
+        """Removes every deadline of the timer (D10, T25, T26)."""
+        match timer:
+            case Timer.CROSS:
+                self._cross.clear()
             case Timer.MAX_GREEN:
                 self._max_green = None
             case _:

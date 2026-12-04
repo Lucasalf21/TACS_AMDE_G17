@@ -82,7 +82,8 @@ or an expected log to make a test pass.
 - Sleeping, reading the clock or logging inside a decision function.
 - Bare `except:`, `except Exception: pass`, or any swallowed exception.
 - `time.sleep` to "wait for" another thread in tests (wait on the log/queue with a timeout).
-- Timers left running when their state is left.
+- Timers left running when their state is left. For the cross timer this means
+  every deadline, not only the oldest: entering `Alarm` clears them all (T25, T26).
 - Any library beyond the standard library, `pytest`, `ruff` and `mypy`
   without the teachers' approval.
 - Editing `tracecheck/` (provided by the teachers).
