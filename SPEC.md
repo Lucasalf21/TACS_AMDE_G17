@@ -101,32 +101,56 @@ named values. A property holds under the assumptions stated with it and in
 |---|---|---|---|
 | P1 | safety | *draft* The two modeled applied lights (`light_W`, `light_E` in M2, logged as `LaneOut(Light(d, Green))` / `LaneOut(Light(d, Red))`) are never `Green` at the same time. | head-on collision in the tunnel (severe) |
 | P2 | safety | *draft* An end turns `Green` (`LaneOut(Light(d, Green))`) only when the tunnel is empty at the M2 serialization point: every car observed entering (`LaneIn(Entered(d))`, counted once even when classified as `Violation(d)`) has been seen leaving (`LaneIn(Exited(d))`). | a car meets cars still inside, possibly oncoming (severe) |
-| P3 | bounded response | *draft (**open timing model, pending user decision**)* An end that requests the lane turns `Green` (`LaneOut(Light(d, Green))`) within `WAIT_LIMIT` = 70 s of its `Request`, unless an alarm comes first. Assumes every car leaves within `CROSS_TIMEOUT` of entering (otherwise E1 applies). See open choices below. | drivers wait for ever at a red light (medium) |
+| P3 | bounded response | *draft* An end that requests the lane (`Out(d, Request)`) turns `Green` (`LaneOut(Light(d, Green))`) within the logical bound `WAIT_LIMIT` = 70 s plus an explicit bounded runtime allowance `RUNTIME_BUDGET` for non-overlapping message handoffs, wakeups, and processing, unless an alarm comes first. Assumes every car leaves within `CROSS_TIMEOUT` of entering (otherwise E1 applies) and runtime scheduling stays within `RUNTIME_BUDGET`. | drivers wait for ever at a red light (medium) |
 | P4 | timing | *draft* A `Green` end turns `Red` (`LaneOut(Light(d, Red))`) within `MAX_GREEN` = 30 s of the later of two events: M2's accepted competing `Request` (`LaneIn(Request(other))`), and its own `LaneOut(Light(d, Green))`. While cars keep waiting at the green end, it does not turn red before `MAX_GREEN`. Unless an alarm comes first. | the other end is starved (P3); a premature switch cuts a platoon short (low) |
 | P5 | robustness | *draft* If a car has not been seen leaving (`LaneIn(Exited(d))`) strictly before `t_entry + CROSS_TIMEOUT` (20 s after `LaneIn(Entered(d))` / `LaneOut(StartTimer(Cross, 20000))`), `LaneIn(Timeout(Cross))` fires at `t_entry + CROSS_TIMEOUT` (deadline wins a simultaneous observation tie) and `T25` executes atomically at that common effective deadline (`ClearTimer(Cross)`, `StopTimer(MaxGreen)`, both modeled reds, `Alarm` latch, `LaneOut(Alarm)`), unless an alarm already latched (E1). Assumes cars leave in the order they entered (no overtaking) and a working car crosses in about `CROSS`. | a stuck car blocks the tunnel with no warning, or false alarms stop traffic for nothing (medium) |
 | P6 | safety | *draft* A car observed entering at a `Red` modeled light while M2 is in `Operating` (`LaneIn(Entered(d))` or `LaneIn(Entered(d, unreported))` with `light[d] = Red`) is classified as `LaneOut(Violation(d))` at the M2 serialization point, and `LaneOut(Alarm)` follows it in the same atomic transition (`T26`), with no `LaneOut(Light(..., Green))` in between (E2). Post-latch entries in `Alarm` are ignored (`D5`, `D10`). No time bound: it is an order of events, checked on M2's projected log. Assumes the entry sensor detects every car. | a red-light runner goes unnoticed and may meet oncoming traffic (high) |
 | P7 | safety | *draft* After `LaneOut(Alarm)` has been committed (from the start of `T25`/`T26`), no light turns `Green` (`LaneOut(Light(..., Green))`) until restart. | traffic resumes past a stuck car or a violation (severe) |
 
-**Derivation of `WAIT_LIMIT` (P3) — OPEN ITEM (pending user decision).**
-In v1, `WAIT_LIMIT = MAX_GREEN + 2 × CROSS_TIMEOUT` = 30 + 2 × 20 = 70 s.
-Under the Issue #1 protocol, two maximal drains (`2 × 20 s`) plus `MAX_GREEN`
-(`30 s`) already exhaust the entire 70 s elapsed budget with zero headroom
-for positive M1/M2 message handoff delays (`Out(Request)` → `LaneIn(Request)`
-→ `LaneOut(Granted)` → `Out(RequestGreen)` → `LaneIn(RequestGreen)` →
-`LaneOut(Light(Green))`, plus `Revoke`/`RequestRelease` if needed). Test
-`SLACK = 1000 ms` is only a test tolerance, not a controller scheduling bound
-or proof of the 70 s bound, and an arbitrarily delayed `RequestGreen` would
-violate 70 s even on an empty lane.
-This item is **left open** for user/coordinator decision, retaining the
-**sender-end `Out(Request)`-to-green** anchor as the default proposal:
-- *Choice A (keep `WAIT_LIMIT = 70 s` with stricter drain/timing model):*
-  retain `WAIT_LIMIT = 70 s` from `Out(Request)` (default proposal, preserving
-  existing sender-to-green tests) only if the timing model explicitly accounts
-  for handoff latency within the drain/crossing assumptions (not by assuming
-  arbitrary positive handoffs fit into 0 ms headroom or citing `SLACK`).
-- *Choice B (explicit handoff budget):* define `WAIT_LIMIT = MAX_GREEN + 2 × CROSS_TIMEOUT + Δ`
-  with an explicit named handoff budget $\Delta > 0$ (and explicit anchor,
-  default `Out(Request)` vs `LaneIn(Request)`).
+**Derivation of `WAIT_LIMIT` (P3) and `RUNTIME_BUDGET`.** P3 is measured from the
+sender-end `Out(X, Request)` to M2's committed `LaneOut(Light(X, Green))`
+(FIFO fairness, D7). In the worst case, end `X` requests while the lane is
+draining, and the other end `Y` is ahead of it in the queue. Total elapsed
+time decomposes cleanly into the **logical model bound** (`WAIT_LIMIT = 70 s`)
+plus a separate, **assumed bounded runtime budget** (`RUNTIME_BUDGET`) for
+non-overlapping critical-path processing and delivery:
+
+1. **Logical model (`WAIT_LIMIT = MAX_GREEN + 2 × CROSS_TIMEOUT` = 70 s):**
+   - *Drain 1 (`≤ CROSS_TIMEOUT = 20 s`):* the last car inside entered at most
+     `CROSS_TIMEOUT` ago and leaves strictly before `t_entry + CROSS_TIMEOUT`
+     by assumption (otherwise `T25` latches `Alarm`, exempting P3).
+   - *`Y` green (`≤ MAX_GREEN = 30 s`):* because `X` is already queued in M2
+     before Drain 1 finishes, `MAX_GREEN` starts at `LaneOut(Light(Y, Green))`
+     (`T12a`), and M2 commits `Light(Y, Red)` at `t_overlap + MAX_GREEN`
+     (`T16`, entering `Held.Closing`), or `Y` releases earlier (`T6`, D8).
+   - *Drain 2 (`≤ CROSS_TIMEOUT = 20 s`):* every car that entered under `Y`
+     leaves within `CROSS_TIMEOUT` of its entry (`T16a`, `T19`/`T20`).
+2. **Non-overlapping critical-path runtime allowance (`RUNTIME_BUDGET`):**
+   Intervals that overlap modeled waits (such as `X`'s `Out(X, Request)`
+   transit while Drain 1 is already running, or `Y`'s `Held.Closing`
+   `Revoke` → `RequestRelease` → `T17c` reconciliation while cars are still
+   draining in Drain 2) are **not** double-counted. The non-overlapping
+   critical-path runtime steps are:
+   - *Initial request enqueue/processing* if `X` arrives at an idle/free boundary;
+   - *Drain-boundary exit/timer processing* (`hw` `Exited` enqueue → M2 wakeup
+     and `T20`/`T23`/`T24` `Granted` dispatch);
+   - *Grant-and-activation handoff for `Y`* (`LaneOut(Granted(Y))` → `M1[Y]`
+     wakeup/`Out(Y, RequestGreen)` → M2 wakeup/`LaneIn(RequestGreen(Y))` →
+     `LaneOut(Light(Y, Green))`);
+   - *Empty-lane closing handoff for `Y`* only when Drain 2 = 0 s (`n = 0` at
+     `T16`, e.g., stalled car S8: `LaneOut(Revoke(Y))` → `M1[Y]` →
+     `Out(Y, RequestRelease)` → M2 `T18c`, which is still far less than 20 s);
+   - *Grant-and-activation handoff for `X`* (`LaneOut(Granted(X))` → `M1[X]`
+     wakeup/`Out(X, RequestGreen)` → M2 wakeup/`LaneIn(RequestGreen(X))` →
+     `LaneOut(Light(X, Green))`).
+
+`RUNTIME_BUDGET` is an explicit assumed bound on these local thread wakeups
+and bounded-queue handoffs—not evidence that Python scheduling meets it, and
+distinct from test `SLACK` (TEST.md §3.4). Because no universal numeric value
+is calibrated across deployment platforms, `RUNTIME_BUDGET` is supplied/validated
+per runtime environment (for nominal test scenarios with shorter crossings,
+TEST.md §2 checks `within WAIT_LIMIT = 70000` directly as a scenario-only
+regression budget).
 
 **P5 timer epochs, tie rule, and time layers.**
 - *Origin & common effective deadline:* `CROSS_TIMEOUT = 20 s` is measured from

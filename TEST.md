@@ -119,7 +119,18 @@ These blocks are self-contained inputs for the `derive-expected-log` oracle
   M2). `car 2` enters `14500` (`T17` red-before-holder-release holds by
   transition invariant), exits `25000`; `car 3` receives `Granted(W)` →
   `LaneOut(Light(W, Green))` at `25000`, enters `27000`, exits `37500`.
-  (P3 `WAIT_LIMIT` bounds follow the open P3 decision in SPEC §2.2.)
+  - *P3 oracle anchors and scenario-only regression budget:* The executable
+    S12 `tracecheck` oracle explicitly checks `within 70000` (`# P3: WAIT_LIMIT`)
+    from each sender `Out(d, Request)` to M2's committed `LaneOut(Light(d, Green))`:
+    1. `Out(W, Request)` (`0` ms) → `LaneOut(Light(W, Green))` (`0` ms) `within 70000` (`70 000` ms headroom);
+    2. `Out(E, Request)` (`5000` ms) → `LaneOut(Light(E, Green))` (`12500` ms) `within 70000` (`7 500` ms nominal, `62 500` ms headroom);
+    3. `Out(W, Request)` (`11500` ms) → `LaneOut(Light(W, Green))` (`25000` ms) `within 70000` (`13 500` ms nominal, `56 500` ms headroom).
+    Because S12 uses nominal crossings (`cross = 10500` ms) and early
+    releases, `70 000` ms acts as a **scenario-only regression budget** with
+    ample headroom; the generalized end-to-end contract when drains and
+    `MAX_GREEN` hit their full `70 s` logical limit is `WAIT_LIMIT + RUNTIME_BUDGET`
+    (SPEC §2.2), where `RUNTIME_BUDGET` is validated separately per runtime
+    environment and not proved by `SLACK = 1000` ms.
 
 - **S13 (`s13_before_siren_attempt.txt`):**
   ```text
@@ -417,7 +428,7 @@ car 2 at 5000 from e runs_red 1000
 |---|---|---|---|
 | `CROSS_TIMEOUT` | 20 000 ms | required (SPEC P5) | a car not out by then raises the alarm |
 | `MAX_GREEN` | 30 000 ms | required (SPEC P4) | longest green while the other end waits |
-| `WAIT_LIMIT` | 70 000 ms | required (SPEC P3) | `MAX_GREEN` + 2 × `CROSS_TIMEOUT` |
+| `WAIT_LIMIT` | 70 000 ms | required (SPEC P3) | `MAX_GREEN` + 2 × `CROSS_TIMEOUT` (logical bound; generalized elapsed bound adds explicit `RUNTIME_BUDGET`) |
 | `cross` | 10 500 ms (default) | test | fake crossing time, "about `CROSS` = 10 s" |
 | `headway` | 2 000 ms (default) | test | time for the first car in line to drive in |
 | `SPEED` | 10 | test | the system and the environment run 10× faster; the log is converted back |
