@@ -1,13 +1,16 @@
 """Opt-in baseline repro for Issue #1: both outstanding-grant races.
 
 Runs the real M1 (`EndController`) and M2 (`LaneCoordinator`) threads with their
-normal `run()` loops and bounded `queue.Queue(maxsize=QUEUE)` inboxes, forcing
-two controlled schedules via queue/event synchronization (no sleeps):
+normal `run()` loops and bounded `queue.Queue(maxsize=QUEUE)` inboxes, and
+consumes `Light` and `SirenCommand.ALARM` commands directly from the
+hardware/siren inboxes (without running `EndHardware` or `Siren` threads).
+Forces two controlled schedules via queue/event synchronization (no sleeps) as
+evidence of observable contract/D9 log failure:
 
-(a) `Granted(W)` is outstanding, East records `Violation`, and West applies
+(a) `Granted(W)` is outstanding, East records `Violation`, and West delivers
     `Light(Green)` *before* `Alarm` -> `safety_violations` detects P2 and P6.
 (b) `Granted(W)` is outstanding, East records `Violation` and Coordinator
-    raises `Alarm`, then West applies `Light(Green)` *after* `Alarm` (FIFO
+    logs `Alarm`, then West delivers `Light(Green)` *after* `Alarm` (FIFO
     delivery of `Granted(W)` ahead of `AllRed(W)`) -> `safety_violations`
     detects P2 and P7.
 

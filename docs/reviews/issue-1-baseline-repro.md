@@ -65,17 +65,18 @@ Out(W, Light(Red))                      # 1 ms
 
 `safety_violations()` reports `["P2", "P7"]`: `Out(W, Light(Green))` occurs after `LaneOut(Alarm)` (and while the red-light runner from `Out(E, Violation)` is inside), because `Granted(W)` was already enqueued ahead of `AllRed(W)` in West's FIFO inbox.
 
-## Logged Output vs. Physical Actuation
+## Observable Traces, Delivered Commands, and What Is Unobserved
 
-- **Logged output**: `EndController.run()` logs `Out(W, Light(Green))` (D9) before sending the command; `safety_violations()` checks these logged lines against `Out(E, Violation)` and `LaneOut(Alarm)`.
-- **Physical actuation**: `EndController.run()` then sends `Light(Color.GREEN)` to West's hardware inbox (`w_hw_inbox`) before `Light(Color.RED)` (from `AllRed(W)`). In both schedules, the physical West light is actuated to `Green` (`receive(w_hw_inbox) == Light(Color.GREEN)` followed by `Light(Color.RED)`): in (a) before `AllRed(W)` is sent, and in (b) even after `LaneOut(Alarm)` and `LaneOut(AllRed(W))` have already been logged.
+- **Actual traces (observable contract / D9 failure)**: `EndController.run()` logs `Out(W, Light(Green))` (D9) before sending the command, and `LaneCoordinator.run()` logs `LaneOut(Alarm)` before sending `Alarm` and `AllRed`. `safety_violations()` checks these logged lines and detects `["P2", "P6"]` in schedule (a) and `["P2", "P7"]` in schedule (b).
+- **Delivered commands**: The test harness consumes `Light` and `SirenCommand.ALARM` directly from `w_hw_inbox`, `e_hw_inbox`, and `siren_inbox`. In both schedules, West delivers `Light(Color.GREEN)` to `w_hw_inbox` ahead of `Light(Color.RED)` (in (a) before `AllRed(W)` is sent; in (b) even after `LaneOut(Alarm)` and `LaneOut(AllRed(W))` have already been logged), and Coordinator delivers `SirenCommand.ALARM` to `siren_inbox` and `Light(Color.RED)` (via `AllRed`) to East.
+- **Unobserved in this harness**: Because `EndHardware` and `Siren` threads are not started, physical light actuation (`EndHardware._light` state or whether a waiting car at West actually enters on green), physical siren sounding (`Siren.sounding`), and hardware-timed events (`headway`, `cross`) are unobserved here.
 
 ## Mapping to Eventual Tests
 
 The two synchronization points in [`tests/test_issue1_repro.py`](../../tests/test_issue1_repro.py) map directly to the two interleaving windows that eventual regression tests must cover on real M1/M2 threads:
 1. **Holding `Granted(W)` at West's inbox (`w_inbox`)** isolates the window where a grant is in flight while East records `Violation`.
 2. **Holding vs. releasing `Violation(E)` at the coordinator's inbox (`lane_inbox`)** selects between:
-   - **Before-Alarm delivery**: West acts on the in-flight grant before the coordinator processes `Violation(E)` and raises `Alarm` (currently P2/P6).
-   - **After-Alarm delivery**: the coordinator processes `Violation(E)`, raises `Alarm`, and enqueues `AllRed(W)` before West processes the earlier in-flight grant (currently P2/P7).
+   - **Before-Alarm delivery**: West processes the in-flight grant and delivers `Light(Color.GREEN)` before the coordinator processes `Violation(E)` and logs `Alarm` (currently P2/P6).
+   - **After-Alarm delivery**: the coordinator processes `Violation(E)`, logs `Alarm`, and enqueues `AllRed(W)` before West processes the earlier in-flight grant (currently P2/P7).
 
-Eventual tests can drive both schedules with the same bounded-inbox synchronization (without `time.sleep`) and invert the assertions to verify that `safety_violations(texts) == []` and no `Light(Color.GREEN)` is physically actuated at West in either window.
+Eventual tests can drive both schedules with the same bounded-inbox synchronization (without `time.sleep`) and invert the assertions to verify that `safety_violations(texts) == []` and no `Light(Color.GREEN)` is delivered to `w_hw_inbox` in either window.
