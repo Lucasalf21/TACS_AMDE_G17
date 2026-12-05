@@ -71,28 +71,29 @@ transitions that no earlier scenario covers.
 
 | # | Scenario | Inputs | What must happen | Checks | Transitions added |
 |---|---|---|---|---|---|
-| S1 | One car, W→E, tunnel empty (main scenario, SPEC.md Figure 4) | `car 1 at 0 from w` | W green at once; car enters at 2000; W red and releases; car leaves at E at 12500; lane free | J1, P1, P2 | T1, T3, T6, T10, T12, T13, T17, T20, T22 |
+| S1 | One car, W→E, tunnel empty (main scenario, SPEC.md Figure 4) | `car 1 at 0 from w` | W green at once; car enters at 2000; W red and releases; car leaves at E at 12500; lane free | J1, P1, P2 | T1, T3, T6, T12, T13, T17, T20, T22 (v1 T10 → M2 T20; Issue #2 adds T3b, T8a, T12a) |
 | S2 | Platoon W→E, cars arriving while green | `car 1 at 0 from w`, `car 2 at 1000 from w`, `car 3 at 3000 from w` | W stays green for all three (entries at 2000, 4000, 6000), releases after the third; lane free after the third exit (16500) | J2, P1, P2 | T4, T5, T19 |
 | S3 | Car waits at E while a W car is inside | `car 1 at 0 from w`, `car 2 at 5000 from e` | E queued while draining; E green only after car 1 has left (12500); car 2 crosses | J3, P1, P2, P3 | T21, T23 |
-| S4 | Continuous W traffic, a car waits at E | `car 1 at 0 from w`, `cars 2-22 at 1000 every 2000 from w`, `car 23 at 11500 from e` | W revoked 30 s after E's request (41500), not before; W asks again; E green after the drain, within 70 s of its request; then W again | A1, J2, J3, P1, P2, P3, P4 (both bounds) | T7, T14, T15, T16, T24 |
+| S4 | Continuous W traffic, a car waits at E | `car 1 at 0 from w`, `cars 2-22 at 1000 every 2000 from w`, `car 23 at 11500 from e` | W revoked 30 s after E's request (41500), not before; W asks again; E green after the drain, within 70 s of its request; then W again | A1, J2, J3, P1, P2, P3, P4 (both bounds) | T7, T14, T15, T16, T17c, T24 |
 | S5 | Race: both ends at the same moment (run 10 times) | `car 1 at 0 from w`, `car 2 at 0 from e` | either W or E is served first (D7), the other after the drain; never both green | A2, J1, J3, P1, P2, P3 | — |
-| S6 | Stuck car | `car 1 at 0 from w stuck`, `car 2 at 25000 from e` | alarm at exactly `CROSS_TIMEOUT` after car 1 entered (22000), both red; car 2 never gets green | E1, P1, P5 (both bounds), P7 | T11, T25 |
-| S7 | Red-light runner, after waiting | `car 1 at 0 from w`, `car 2 at 5000 from e runs_red 1000` | car 2 waits (E requesting), then enters on red at 6000: `Violation`, alarm, both red; nothing green afterwards | E2, P1, P6, P7 | T9, T26 |
-| S8 | Stalled car at the green end | `car 1 at 0 from w stall`, `car 2 at 5000 from e` | W green but car 1 never enters; W revoked at 35000 with the tunnel empty; E green at once; W green again after car 2 has left | A1, P1, P2, P3, P4 (both bounds) | T18 |
-| S9 | Red-light runner missed by the waiting sensor | `car 1 at 0 from e sneaks` | car 1 enters at an idle red end: `Violation`, alarm, both red | E2, P1, P6, P7 | T8 |
+| S6 | Stuck car | `car 1 at 0 from w stuck`, `car 2 at 25000 from e` | alarm at `CROSS_TIMEOUT` after car 1 entered (22000, both bounds on timeout and modeled alarm), both red; car 2 never gets green | E1, P1, P5 (both bounds), P7 | T11, T25 |
+| S7 | Red-light runner, after waiting | `car 1 at 0 from w`, `car 2 at 5000 from e runs_red 1000` | car 2 waits (E requesting), then enters on red at 6000: `Violation`, alarm, both red; nothing green afterwards | E2, P1, P6, P7 | T26 (v1 T9 → M2 T26) |
+| S8 | Stalled car at the green end | `car 1 at 0 from w stall`, `car 2 at 5000 from e` | W green but car 1 never enters; W revoked at 35000 with the tunnel empty (`T18c`); E green at once; W green again after car 2 has left | A1, P1, P2, P3, P4 (both bounds) | T18c |
+| S9 | Red-light runner missed by the waiting sensor | `car 1 at 0 from e sneaks` | car 1 enters at an idle red end: `Violation`, alarm, both red | E2, P1, P6, P7 | — (v1 T8 → M2 T26, added in S7) |
 | S10 | Two cars wait at a red end while the lane drains | `car 1 at 0 from e`, `car 2 at 5000 from w`, `car 3 at 7000 from w` | W asks at 5000 and counts car 3 while still red; W green once car 1 has left (12500); both W cars cross under that green (entries at 14500, 16500), W releases after the second | J2, J3, P1, P2, P3 | T2 |
-| S11 | Stuck car with another car behind it (regression: alarm timers) | `car 1 at 0 from w stuck`, `car 2 at 1000 from w` | both cars enter (2000, 4000); car 1 never leaves, so car 2 cannot either; alarm at 22000; no further `Timeout(Cross)` for car 2 (its deadline is cleared) | E1, P1, P5 (both bounds), P7 | — |
+| S11 | Stuck car with another car behind it (regression: alarm timers) | `car 1 at 0 from w stuck`, `car 2 at 1000 from w` | both cars enter (2000, 4000); car 1 never leaves, so car 2 cannot either; alarm at 22000 (both bounds on timeout and modeled alarm); no further `Timeout(Cross)` for car 2 (its deadline is cleared) | E1, P1, P5 (both bounds), P7 | — |
 | S12 | *Planned (Issue #2):* Normal grant control and handover with queued request | `car 1 at 0 from w`, `car 2 at 5000 from e`, `car 3 at 11500 from w` | W granted, sends `RequestGreen`, M2 commits `Light(W, Green)`; E and W queue while draining (`LaneIn(Request(E))` and `LaneIn(Request(W))` before `12500` exit, `1000` ms margin); on `12500` exit, E gets `Granted(E)`, sends `RequestGreen(E)`, M2 commits `Light(E, Green)` and starts `MAX_GREEN` at `Light(E, Green)` (W already queued); E applies `Red` before releasing `holder`, then W gets green after E drains (`25000`) | J3, P1, P2, P3, P4 | — (exercised via migrated S1: T3b, T8a, T12a) |
-| S13 | *Planned (Issue #2):* Before-siren activation attempt during atomic shutdown | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (causal gates: `grant_ready`, `shutdown_prefix_logged`, `enqueue_confirmed`, `dequeue_confirmed`) | `W` reaches `grant_ready`; East entry causally follows `grant_ready` (`500` ms nominal); M2 pauses after `LaneOut(AllRed(E))` (outside log lock, before `LaneOut(Alarm)` and dispatch); `W` sends `Out(W, RequestGreen)` and `enqueue_confirmed` proves M2 inbox enqueue before `LaneOut(Alarm)` is logged/dispatched; `dequeue_confirmed` proves M2 dequeues `LaneIn(RequestGreen(W))` in `Alarm` and ignores it | E2, P1, P2, P6, P7 | `RequestGreen` queued before siren, ignored in `Alarm` |
+| S13 | *Planned (Issue #2):* Before-siren activation attempt during atomic shutdown | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (causal gates: `grant_ready`, `shutdown_prefix_logged`, `enqueue_confirmed`, `dequeue_confirmed`) | `W` reaches `grant_ready`; East entry causally follows `grant_ready` (`500` ms nominal); M2 pauses after `LaneOut(AllRed(E))` (outside log lock, before `LaneOut(Alarm)` and dispatch); `W` sends `Out(W, RequestGreen)` and `enqueue_confirmed` proves M2 inbox enqueue before `LaneOut(Alarm)` is logged and reds/`AllRed`/siren are dispatched; `dequeue_confirmed` proves M2 dequeues `LaneIn(RequestGreen(W))` in `Alarm` and ignores it | E2, P1, P2, P6, P7 | `RequestGreen` queued before siren, ignored in `Alarm` |
 | S14 | *Planned (Issue #2):* After-siren activation attempt with outstanding `Granted(W)` | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (causal gates: `grant_ready`, `siren_enqueued`, `dequeue_confirmed`) | Same W waiter / E runner setup: `W` holds at `grant_ready` (between `Granted(W)` and `T3` output, so `AllRed(W)` cannot displace it); East entry causally follows `grant_ready`; `W` is released only on `siren_enqueued` (after all other shutdown dispatches); separate bounded observer confirms `dequeue_confirmed` (`LaneIn(RequestGreen(W))` in `Alarm`) | E2, P1, P2, P6, P7 | `RequestGreen` emitted after siren, ignored in `Alarm` |
 
-Across S1–S14, all 26 baseline transitions (with retired v1 `T8`–`T10` mapped
-to M2 `T26` and `T14`/`T19`/`T20`) and Issue #1 deltas `T3b`, `T8a`, `T8b`,
-and `T12a` are covered when Issue #2 runs. Defensive race transitions
-(`T3a`, `T5a`, `T7a`–`T7c`, `T16a`, `T16b`, `T17c`, `T18c`) and conditional
-paths (`T12b` vs `T15` in S5/S8, `T21` in S5) are covered by Issue #2 unit
-and transition tests. Planned scenario inputs S12–S14 live below in
-documentation until Issue #2 so `pytest` collection is not affected.
+Across S1–S14, all reachable baseline transitions (with retired v1 `T8`–`T10`
+mapped to M2 `T26` and `T14`/`T19`/`T20`) and Issue #1 deltas `T3b`, `T8a`,
+`T8b`, `T12a`, `T17c`, and `T18c` are covered when Issue #2 runs. Defensive
+transitions (`T3a`, `T5a`, `T7a`–`T7c`, `T16b` unreachable under the two-end
+invariant, `T18`), interleaving-dependent `T16a`, and conditional paths
+(`T12b` vs `T15` in S5/S8, `T21` in S5) are covered by Issue #2 unit and
+transition tests. Planned scenario inputs S12–S14 live below in documentation
+until Issue #2 so `pytest` collection is not affected.
 
 #### Planned scenario inputs and scheduling descriptions (Issue #2)
 
@@ -129,7 +130,7 @@ These blocks are self-contained inputs for the `derive-expected-log` oracle
   #   2. shutdown_prefix_logged: pause M2 after LaneOut(AllRed(E)) is logged (outside log lock,
   #      before LaneOut(Alarm) is logged and before dispatch), keeping M2 from processing inputs.
   #   3. enqueue_confirmed: release W to send Out(W, RequestGreen) and wait for successful enqueue
-  #      into C's inbox; then resume M2 to log/dispatch LaneOut(Alarm) and dispatch AllRed/Light.
+  #      into C's inbox; then resume M2 to log LaneOut(Alarm), then dispatch Light(Red), AllRed, and Alarm.
   #   4. dequeue_confirmed: separate bounded observer confirms C dequeues LaneIn(RequestGreen(W)) in Alarm.
   #   5. Runner exit Exited(W) is gated after dequeue_confirmed (or allowed interleavings enumerated).
   car 1 at 0 from w
@@ -138,15 +139,16 @@ These blocks are self-contained inputs for the `derive-expected-log` oracle
   *Scheduling and proof:* `car 1` arrives at `0` (`In(W, CarWaiting)` →
   `Out(W, Request)` → `LaneIn(Request(W))` → `LaneOut(Granted(W))`), and `W`
   pauses at `grant_ready`. Only after `grant_ready`, `car 2` sneaks at `E`
-  (`500` ms nominal) and `hwE` sends `Entered(E)` to `C`. `C` enters `T26`,
-  logs `LaneIn(Entered(E))` through `LaneOut(AllRed(E))`, and pauses at
-  `shutdown_prefix_logged` (outside the log lock, before `LaneOut(Alarm)` and
-  before dispatch). `W` is released to emit `Out(W, RequestGreen)`, and
-  `enqueue_confirmed` asserts successful enqueue into `C`'s inbox. `C` then
-  logs `LaneOut(Alarm)` and dispatches `Light(Red)`, `AllRed`, and `Alarm`.
-  Finally, `dequeue_confirmed` (observed by a separate bounded observer)
-  confirms `C` dequeues `LaneIn(RequestGreen(W))` in `Alarm` with no
-  activation outputs. Every gate has a bounded timeout that fails the run loudly.
+  (`500` ms nominal) and `hwE` sends `Entered(E, unreported)` to `C`. `C`
+  enters `T26`, logs `LaneIn(Entered(E, unreported))` through
+  `LaneOut(AllRed(E))`, and pauses at `shutdown_prefix_logged` (outside the
+  log lock, before `LaneOut(Alarm)` and before dispatch). `W` is released to
+  emit `Out(W, RequestGreen)`, and `enqueue_confirmed` asserts successful
+  enqueue into `C`'s inbox. `C` then logs `LaneOut(Alarm)` and dispatches
+  `Light(Red)`, `AllRed`, and `Alarm`. Finally, `dequeue_confirmed`
+  (observed by a separate bounded observer) confirms `C` dequeues
+  `LaneIn(RequestGreen(W))` in `Alarm` with no activation outputs. Every gate
+  has a bounded timeout that fails the run loudly.
 
 - **S14 (`s14_after_siren_attempt.txt`):**
   ```text
@@ -164,7 +166,7 @@ These blocks are self-contained inputs for the `derive-expected-log` oracle
   ```
   *Scheduling and proof:* Same W waiter / E runner setup as S13. `W` retains
   outstanding `Granted(W)` at `grant_ready` while `car 2` sneaks at `E`
-  (`500` ms nominal) and triggers `T26` (`LaneIn(Entered(E))` →
+  (`500` ms nominal) and triggers `T26` (`LaneIn(Entered(E, unreported))` →
   `LaneOut(Violation(E))` → … → `LaneOut(Alarm)`). Only after
   `siren_enqueued` confirms `Alarm` is enqueued to `siren` (after `Light(Red)`
   and `AllRed` dispatches) does `W` emit `Out(W, RequestGreen)` (before
@@ -221,8 +223,12 @@ the scenario challenges the property and the test checks it on the log
 | T14 | | | | X | | | | | | | | | | |
 | T15 | | | | X | C | | | C | | | | | | |
 | T16 | | | | X | | | | X | | | | | | |
+| T16a | | | | C | | | | | | | | | | |
+| T16b | | | | | | | | | | | | | | |
 | T17 | X | X | X | X | X | X | X | X | | X | | X | | |
-| T18 | | | | | | | | X | | | | | | |
+| T17c | | | | X | | | | | | | | | | |
+| T18 | | | | | | | | | | | | | | |
+| T18c | | | | | | | | X | | | | | | |
 | T19 | | X | | X | | | | | | X | | | | |
 | T20 | X | X | X | X | X | | | X | | X | | X | | |
 | T21 | | | X | X | C | | X | | | X | | X | | |
@@ -238,27 +244,31 @@ the scenario challenges the property and the test checks it on the log
 >   are not modified here.
 > - *Retired v1 transitions:* v1 `T8` (S9) and `T9` (S7) moved to M2 `T26`;
 >   v1 `T10` (S1–S5, S8, S10) moved to M2 `T14`/`T19`/`T20`.
-> - *Conditional (`C`) vs. untested:* `S5` and `S8` exercise `T12b` if the
->   competing `Request` reaches M2 before current-holder activation (`T12a`),
->   or `T15` if it arrives after; `S5` can also reach `T21` if the competing
->   request arrives during `Draining`. `T3a`, `T5a`, `T7a`–`T7c`, `T16a`,
->   `T16b`, `T17c`, `T18c`, and M1 `T11` / ignored-input conformance (since
->   `LaneOut(AllRed)` alone does not prove M1 processed `T11`) are covered by
->   planned Issue #2 unit and transition tests.
+> - *Conditional (`C`) vs. defensive / untested:* `S5` and `S8` exercise `T12b`
+>   if the competing `Request` reaches M2 before current-holder activation
+>   (`T12a`), or `T15` if it arrives after; `S5` can also reach `T21` if the
+>   competing request arrives during `Draining`. `S4` exercises `T16a` if an exit
+>   arrives while `Held.Closing` (interleaving-dependent). `T16b` is
+>   **defensive / unreachable** under the two-end invariant (at `T16` expiry the
+>   only other end is already in `queue`, and nothing removes it while closing)
+>   and is not claimed as exercised. `T3a`, `T5a`, `T7a`–`T7c`, `T16b`, `T18`
+>   (normal `T6` release delayed until after drain), and M1 `T11` / ignored-input
+>   conformance (since `LaneOut(AllRed)` alone does not prove M1 processed `T11`)
+>   are covered by planned Issue #2 unit and transition tests.
 > - *Checked on every log vs. challenged:* `P1`, `P2`, `P6`, and `P7` are
 >   checked over **every whole log** by `log_checks.py`; an `X` in the matrix
 >   marks scenarios that specifically **challenge** that property (in particular,
 >   S13 and S14 challenge `P2` by attempting activation with the violating car
->   observed inside). `T3b`, `T8a`, and `T12a` are first exercised by migrated
->   `S1`, not added by `S12`. `S11` exercises `T5` for both entries and has no
->   `T6`/`T17` release or `T19` exit. `S6` and `S7` exercise `T8a` on the first
->   West car's normal release before the fault.
+>   observed inside; for `P1`, only scenarios with both ends in contention —
+>   S3–S5, S8, S10, S12–S14 — challenge mutual exclusion). `T3b`, `T8a`, and
+>   `T12a` are first exercised by migrated `S1`, not added by `S12`. `S11`
+>   exercises `T5` for both entries and has no `T6`/`T17` release or `T19` exit.
+>   `S6` and `S7` exercise `T8a` on the first West car's normal release before
+>   the fault. `S8` exercises `T18c` (closing release with `n = 0`), not `T18`.
 
 > The rows for S4, S5 and S8 were worked out by hand from M1 and M2. The
 > `derive-expected-log` session must confirm them, citing the transition
 > behind each line of the expected log; correct this matrix if it disagrees.
-> In S5, T15 is exercised in whichever order wins; T21 is not, since the lane
-> is still held when the second request arrives.
 >
 > Some scenarios challenge a property only weakly. In S1, S2 and S9 only one
 > end is ever active, so P1 and P2 are checked on the log, but nothing
@@ -287,17 +297,21 @@ the scenario challenges the property and the test checks it on the log
      (`Out(W, Request)   # 0 ms`);
   7. runs `tracecheck/tracecheck.py --slack 1000` on the pair, and fails if
      its exit code is not 0;
-  8. runs the whole-log checks (in Issue #2, reconstructing `Operating` modeled
-     lights `light_W`/`light_E`, occupancy `n`, and `alarm_latched` across
-     the whole log) for P1 (never both green), P2 (no `LaneOut(Light(d, Green))`
-     while `n > 0`, counting each `LaneIn(Entered(d))` **once** even when
-     classified as `Violation`, minus `LaneIn(Exited(d))`, and freezing `n` in
-     `Alarm`), P6 (every `LaneIn(Entered(d))` in `Operating` with `light[d] = Red`
-     is immediately followed by `LaneOut(Violation(d))` and ordered `T26`
-     shutdown outputs before any next M2 input, with no `Light(..., Green)`
-     from that entry onward), and P7 (no `Light(..., Green)` from the start
-     of `T25`/`T26` or `LaneOut(Alarm)` onward). (Omitted-input/atomic
-     action checks are additionally verified by Issue #2 transition tests.)
+  8. runs the whole-log checks (in Issue #2, replaying M2's projected events
+     to reconstruct `Operating` modeled lights `light_W`/`light_E`,
+     `expected_exit`, occupancy `n`, and `alarm_latched` across the whole log)
+     for P1 (never both green), P2 (no `LaneOut(Light(d, Green))` while `n > 0`,
+     counting both `LaneIn(Entered(d))` and `LaneIn(Entered(d, unreported))`
+     **once** each even when classified as `Violation`, decrementing `n`
+     **only** for exits M2 accepts in `Operating` matching `expected_exit`
+     while `n > 0`, and freezing `n` in `Alarm`), P6 (every `LaneIn(Entered(d))`
+     or `LaneIn(Entered(d, unreported))` in `Operating` with `light[d] = Red`
+     is immediately followed **in M2's projected events** by `LaneOut(Violation(d))`
+     and ordered `T26` shutdown outputs before any next M2 input, with no
+     `Light(..., Green)` from that entry onward), and P7 (no `Light(..., Green)`
+     from the start of `T25`/`T26` or `LaneOut(Alarm)` onward). (Omitted-input
+     and atomic-action checks for inputs not projected into the log are
+     additionally verified by Issue #2 transition tests.)
 - `REPEAT=n` runs every scenario n times. CI runs `REPEAT=10` for S5, as
   criterion 4 requires.
 - The comparison is never reimplemented in the tests: tracecheck is the only
@@ -384,8 +398,10 @@ car 2 at 5000 from e runs_red 1000
   and uses the messages of SPEC.md Table 4. It is written by the
   `derive-expected-log` skill in a fresh session, or by hand, from SPEC.md and
   this file only, and then reviewed by a member. Each line cites its
-  transition (`# T6`), and each time bound cites its property and named time
-  (`# P5: CROSS_TIMEOUT`). S1's expected log is copied from SPEC.md Figure 4.
+  transition (`# T6`), distinguishing an emitted `LightApplied`/`AllRed`
+  notification (`LaneOut`) from its processing by M1 (`T3b`/`T8a`/`T8b`/`T11`),
+  and each time bound cites its property and named time (`# P5: CROSS_TIMEOUT`).
+  S1's expected log is copied from SPEC.md Figure 4.
 - **Spacing rule.** No scenario may depend on the order of two events on
   different threads that are less than `ORDER_MARGIN` = 500 ms apart (log
   time), the same margin as the airlock's. Where events do happen together

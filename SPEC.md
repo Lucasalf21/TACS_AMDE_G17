@@ -104,34 +104,39 @@ named values. A property holds under the assumptions stated with it and in
 | P3 | bounded response | *draft (**open timing model, pending user decision**)* An end that requests the lane turns `Green` (`LaneOut(Light(d, Green))`) within `WAIT_LIMIT` = 70 s of its `Request`, unless an alarm comes first. Assumes every car leaves within `CROSS_TIMEOUT` of entering (otherwise E1 applies). See open choices below. | drivers wait for ever at a red light (medium) |
 | P4 | timing | *draft* A `Green` end turns `Red` (`LaneOut(Light(d, Red))`) within `MAX_GREEN` = 30 s of the later of two events: M2's accepted competing `Request` (`LaneIn(Request(other))`), and its own `LaneOut(Light(d, Green))`. While cars keep waiting at the green end, it does not turn red before `MAX_GREEN`. Unless an alarm comes first. | the other end is starved (P3); a premature switch cuts a platoon short (low) |
 | P5 | robustness | *draft* If a car has not been seen leaving (`LaneIn(Exited(d))`) strictly before `t_entry + CROSS_TIMEOUT` (20 s after `LaneIn(Entered(d))` / `LaneOut(StartTimer(Cross, 20000))`), `LaneIn(Timeout(Cross))` fires at `t_entry + CROSS_TIMEOUT` (deadline wins a simultaneous observation tie) and `T25` executes atomically at that common effective deadline (`ClearTimer(Cross)`, `StopTimer(MaxGreen)`, both modeled reds, `Alarm` latch, `LaneOut(Alarm)`), unless an alarm already latched (E1). Assumes cars leave in the order they entered (no overtaking) and a working car crosses in about `CROSS`. | a stuck car blocks the tunnel with no warning, or false alarms stop traffic for nothing (medium) |
-| P6 | safety | *draft* A car observed entering at a `Red` modeled light (`LaneIn(Entered(d))` while `light[d] = Red`) is classified as `LaneOut(Violation(d))` at the M2 serialization point, and `LaneOut(Alarm)` follows it in the same atomic transition (`T26`), with no `LaneOut(Light(..., Green))` in between (E2). No time bound: it is an order of events, checked on the log. Assumes the entry sensor detects every car. | a red-light runner goes unnoticed and may meet oncoming traffic (high) |
-| P7 | safety | *draft* After `LaneOut(Alarm)` has been committed, no light turns `Green` (`LaneOut(Light(..., Green))`) until restart. | traffic resumes past a stuck car or a violation (severe) |
+| P6 | safety | *draft* A car observed entering at a `Red` modeled light while M2 is in `Operating` (`LaneIn(Entered(d))` or `LaneIn(Entered(d, unreported))` with `light[d] = Red`) is classified as `LaneOut(Violation(d))` at the M2 serialization point, and `LaneOut(Alarm)` follows it in the same atomic transition (`T26`), with no `LaneOut(Light(..., Green))` in between (E2). Post-latch entries in `Alarm` are ignored (`D5`, `D10`). No time bound: it is an order of events, checked on M2's projected log. Assumes the entry sensor detects every car. | a red-light runner goes unnoticed and may meet oncoming traffic (high) |
+| P7 | safety | *draft* After `LaneOut(Alarm)` has been committed (from the start of `T25`/`T26`), no light turns `Green` (`LaneOut(Light(..., Green))`) until restart. | traffic resumes past a stuck car or a violation (severe) |
 
 **Derivation of `WAIT_LIMIT` (P3) — OPEN ITEM (pending user decision).**
 In v1, `WAIT_LIMIT = MAX_GREEN + 2 × CROSS_TIMEOUT` = 30 + 2 × 20 = 70 s.
-Under the Issue #1 protocol, two drains close to `CROSS_TIMEOUT` (2 × 20 s)
-plus `MAX_GREEN` (30 s) already exhaust the entire 70 s elapsed budget before
-accounting for M1/M2 message handoffs (`Out(Request)` → `LaneIn(Request)` →
-`LaneOut(Granted)` → `Out(RequestGreen)` → `LaneIn(RequestGreen)` →
-`LaneOut(Light(Green))`, plus `Revoke`/`RequestRelease` if needed); `SLACK`
-= 1000 ms is a test tolerance, not a controller scheduling bound, and an
-arbitrarily delayed `RequestGreen` would violate 70 s even on an empty lane.
-This item is **left open** for user/coordinator decision between:
-- *Choice A (keep 70 s with explicit bounded-handoff assumption):* retain
-  `WAIT_LIMIT = 70 s` measured from `Out(Request)` (preserving existing
-  sender-to-green tests) or from `LaneIn(Request)`, under an explicit
-  assumed upper bound $\delta$ on local scheduling and message handoffs
-  ($2 \times \text{CROSS\_TIMEOUT} + \text{MAX\_GREEN} + \delta \le 70\text{ s}$
-  for normal crossings, or absorbed by `SLACK` when drains hit `CROSS_TIMEOUT`).
+Under the Issue #1 protocol, two maximal drains (`2 × 20 s`) plus `MAX_GREEN`
+(`30 s`) already exhaust the entire 70 s elapsed budget with zero headroom
+for positive M1/M2 message handoff delays (`Out(Request)` → `LaneIn(Request)`
+→ `LaneOut(Granted)` → `Out(RequestGreen)` → `LaneIn(RequestGreen)` →
+`LaneOut(Light(Green))`, plus `Revoke`/`RequestRelease` if needed). Test
+`SLACK = 1000 ms` is only a test tolerance, not a controller scheduling bound
+or proof of the 70 s bound, and an arbitrarily delayed `RequestGreen` would
+violate 70 s even on an empty lane.
+This item is **left open** for user/coordinator decision, retaining the
+**sender-end `Out(Request)`-to-green** anchor as the default proposal:
+- *Choice A (keep `WAIT_LIMIT = 70 s` with stricter drain/timing model):*
+  retain `WAIT_LIMIT = 70 s` from `Out(Request)` (default proposal, preserving
+  existing sender-to-green tests) only if the timing model explicitly accounts
+  for handoff latency within the drain/crossing assumptions (not by assuming
+  arbitrary positive handoffs fit into 0 ms headroom or citing `SLACK`).
 - *Choice B (explicit handoff budget):* define `WAIT_LIMIT = MAX_GREEN + 2 × CROSS_TIMEOUT + Δ`
-  with an explicit named handoff budget $\Delta$ (e.g., 1 s) and chosen anchor
-  (`Out(Request)` vs `LaneIn(Request)`).
+  with an explicit named handoff budget $\Delta > 0$ (and explicit anchor,
+  default `Out(Request)` vs `LaneIn(Request)`).
 
 **P5 timer epochs, tie rule, and time layers.**
 - *Origin & common effective deadline:* `CROSS_TIMEOUT = 20 s` is measured from
-  M2's modeled entry observation `LaneIn(Entered(d))` (`LaneOut(StartTimer(Cross, 20000))`).
-  `t_due = t_entry + CROSS_TIMEOUT` is the common effective deadline for both
-  `LaneIn(Timeout(Cross))` and M2's modeled `T25` shutdown.
+  M2's modeled entry observation epoch `t_entry` (when M2 observes `LaneIn(Entered(d))`
+  in `T13`, **before** logging or dispatch, so logging/dispatch never shifts
+  the deadline). `t_due = t_entry + CROSS_TIMEOUT` is the common effective
+  deadline for both `LaneIn(Timeout(Cross))` and M2's modeled `T25` shutdown.
+- *P4 overlap epoch:* `MAX_GREEN = 30 s` is measured from `t_overlap`, the
+  later of M2's modeled `Light(d, Green)` commitment (`T12a`) and M2's
+  accepted competing `Request` (`T15`), **before** logging or dispatch.
 - *Tie rule & single-timer precedence:* At `now >= t_due`, the deadline wins
   a simultaneous M2 observation (`Timeout(Cross)` fires even if `Exited` is
   also waiting in M2's inbox at `t_due`; a timely exit must be observed
@@ -265,8 +270,10 @@ it. A driver who finds the light green drives in without stopping (J2).*
 - A car reversing out of the end it entered.
 - Recovering from an alarm. The alarm latches (D10), and an operator
   restarts the system, which is outside the controller.
-- Lost, duplicated or delayed messages between components, and faults in the
-  lights or the siren.
+- Lost or duplicated messages, delivery faults or delays violating the stated
+  timing assumptions (ordinary asynchronous notification delay between M2 and
+  `EndHardware` is explicitly in scope above), and faults in the lights or
+  the siren.
 - An adaptive `CROSS_TIMEOUT` learned from measured crossings. A fixed,
   named value keeps P5 checkable and the logs deterministic (possible future
   work).
@@ -367,7 +374,7 @@ The protocol:
    (`StopTimer(MaxGreen)`), applies both reds (`light_W = Red`, `light_E = Red`,
    sending `Light(Red)` to `hwW`/`hwE` and `AllRed` to `W`/`E`), latches
    `Alarm` (and in `T26`, counts the violating entry once in `n += 1`, then
-   freezes `n` in `Alarm`), and sounds `Alarm` on the siren. No post-fault
+   freezes `n` in `Alarm`), and commits the siren command (`LaneOut(Alarm)`). No post-fault
    activation can take effect: any in-flight `RequestGreen` (before-siren
    activation attempt) or later `Request`/`RequestGreen` (after-siren
    attempt) arriving in `Alarm` is logged as `LaneIn(RequestGreen(d))` and
@@ -427,12 +434,12 @@ log follows causality and the expected logs are deterministic.
 | `CarEntered` | coordinator → end | notify end that M2 accepted an entry (`reported=True` decrements `waiting`, `False` preserves it) | `LaneOut(CarEntered(W))` (or `LaneOut(CarEntered(W, unreported))` if `reported=False`) |
 | `Violation` | coordinator (internal) | M2 classified `Entered(d)` as a red-entry violation at the serialization point | `LaneOut(Violation(W))` |
 | `AllRed` | coordinator → end | the alarm is latched: enter `Alarm` and stay red | `LaneOut(AllRed(W))` |
-| `Alarm` | coordinator → siren | sound the siren | `LaneOut(Alarm)` |
-| `StartTimer(Cross, ms)` | coordinator → its cross timer | add a deadline `ms` from now (one per car inside, FIFO) (D11) | `LaneOut(StartTimer(Cross, 20000))` |
+| `Alarm` | coordinator → siren | commit the siren command | `LaneOut(Alarm)` |
+| `StartTimer(Cross, ms)` | coordinator → its cross timer | add a deadline `ms` from M2's modeled entry observation epoch `t_entry` (not shifted by logging/dispatch; one per car inside, FIFO) (D11) | `LaneOut(StartTimer(Cross, 20000))` |
 | `StopTimer(Cross)` | coordinator → its cross timer | remove the oldest deadline (the car that left) | `LaneOut(StopTimer(Cross))` |
 | `ClearTimer(Cross)` | coordinator → its cross timer | remove every deadline: the alarm has latched, and no car is waited for any more (T25, T26) | `LaneOut(ClearTimer(Cross))` |
 | `Timeout(Cross)` | cross timer → coordinator | the oldest deadline passed: a car is late | `LaneIn(Timeout(Cross))` |
-| `StartTimer(MaxGreen, ms)` | coordinator → its green timer | start (or restart) `MAX_GREEN` (only when applied green and competing request both hold) | `LaneOut(StartTimer(MaxGreen, 30000))` |
+| `StartTimer(MaxGreen, ms)` | coordinator → its green timer | start `MAX_GREEN` from the P4 overlap epoch (later of modeled `Light(d, Green)` and accepted competing `Request`, not shifted by logging/dispatch) | `LaneOut(StartTimer(MaxGreen, 30000))` |
 | `StopTimer(MaxGreen)` | coordinator → its green timer | stop it; nothing happens if it is not running | `LaneOut(StopTimer(MaxGreen))` |
 | `Timeout(MaxGreen)` | green timer → coordinator | the other end has waited `MAX_GREEN` while applied green holds | `LaneIn(Timeout(MaxGreen))` |
 
@@ -670,14 +677,19 @@ inbox (Issue #2).*
 **Implementation choices.**
 - **Timers.** The cross timer (one deadline per car, FIFO, D11) and the green
   timer are kept by the coordinator's thread, not by separate threads. Before
-  dequeuing an inbox message, the coordinator checks if `now >= next_due`
-  (deadline wins a simultaneous M2 observation); it processes **one due timer
-  at a time** (with `Cross` taking precedence over `MaxGreen` if both are due)
-  and re-evaluates pending timers after each `step` transition (never
-  pre-collecting expired timers, so `T25` stops `MaxGreen` immediately).
-  Otherwise the thread blocks on its inbox for at most the time to the next
-  deadline, and feeds an expired deadline to `step` as `Timeout(...)`, logged
-  as `LaneIn`.
+  dequeuing an inbox message, the coordinator checks the monotonic clock: if
+  `now >= next_due` (deadline wins a simultaneous M2 observation), it processes
+  **one due timer at a time** (with `Cross` taking precedence over `MaxGreen`
+  if both are due) and re-evaluates pending timers after each `step`
+  transition (never pre-collecting expired timers, so `T25` stops `MaxGreen`
+  immediately). Otherwise the thread blocks on its inbox for at most the time
+  to the next deadline; **immediately after waking from a blocking receive**
+  (before accepting or logging the received message), it **rechecks the
+  monotonic clock**: if `now >= next_due`, it **retains the received message**
+  in a local pending slot while resolving due timers one at a time, and only
+  accepts/logs the retained message if M2 is still `Operating` (or logs/ignores
+  it in `Alarm`). Timer epochs are captured at M2's modeled entry observation
+  (`t_entry`) and P4 overlap (`t_overlap`) before logging or dispatch.
 - **`step` of M2 takes the times** as a third, constant argument, so that
   `StartTimer` carries its duration while the function stays pure.
 - **Logging (D9).** A thread logs all the outputs of a transition, then
@@ -717,7 +729,7 @@ inbox (Issue #2).*
 | D7 | *draft* Requests are served first come, first served: in the order they reach the coordinator's inbox | the single inbox already orders them; no extra state. S5 accepts either order (`or`) |
 | D8 | *draft* An end requests release (`RequestRelease`) as soon as no car is waiting at it (T6), not only on `Revoke`; M2 applies `Red` before releasing `holder` | an idle end never holds the lane; `MAX_GREEN` only matters under continuous traffic |
 | D9 | *draft* `CarWaiting` is logged by the receiving end (`In`), `Entered`/`Exited`/timeouts by M2 (`LaneIn`), `Request` and `RequestGreen` by both sender (`Out`) and M2 receipt (`LaneIn`), and all other component-to-component messages once by the sender (`Out`/`LaneOut`). A transition's outputs are logged before dispatch | the actual log follows causality at the serialization point, distinguishes log commitment from dispatch, anchors P4 at M2's accepted `Request`, and proves M2 receipt of ignored `RequestGreen` |
-| D10 | *draft* The alarm is latched: M2 clears every crossing deadline (`ClearTimer(Cross)`), stops `MAX_GREEN`, applies both reds (`Light(W, Red)`, `Light(E, Red)`, `AllRed(W)`, `AllRed(E)`), latches `Alarm`, and sounds `Alarm` in one atomic transition without waiting for acknowledgments; every later event is ignored until restart (recovery excluded, §2.4) | smallest safe model; no post-fault activation can take effect (P7) |
+| D10 | *draft* The alarm is latched: M2 clears every crossing deadline (`ClearTimer(Cross)`), stops `MAX_GREEN`, applies both reds (`Light(W, Red)`, `Light(E, Red)`, `AllRed(W)`, `AllRed(E)`), latches `Alarm`, and commits `LaneOut(Alarm)` in one atomic transition without waiting for acknowledgments; every later event is ignored until restart (recovery excluded, §2.4) | smallest safe model; no post-fault activation can take effect (P7) |
 | D11 | *draft* `CROSS_TIMEOUT` follows the oldest car inside: one deadline per car, kept FIFO by the cross timer (`StartTimer(Cross)` per entry, `StopTimer(Cross)` per exit, `ClearTimer(Cross)` when the alarm latches) | single lane with no overtaking means cars leave in the order they entered; the decision function stays clock-free and the log deterministic |
 | D12 | *draft* Red-entry `Violation` is observed at the M2 serialization point (`Entered(d)` when `light[d] = Red`); M2 owns the alarm and both applied lights | one serialization point eliminates races between grant activation and red-entry/alarm (P2, P6, P7) |
 | D13 | *draft* The lane is granted only when it is empty (`n = 0`), even to the end the cars inside came from | one simple rule makes P2 hold and keeps M2 small (no "same direction" case) |
