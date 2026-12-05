@@ -109,48 +109,49 @@ named values. A property holds under the assumptions stated with it and in
 
 **Derivation of `WAIT_LIMIT` (P3) and `RUNTIME_BUDGET`.** P3 is measured from the
 sender-end `Out(X, Request)` to M2's committed `LaneOut(Light(X, Green))`
-(FIFO fairness, D7). In the worst case, end `X` requests while the lane is
-draining, and the other end `Y` is ahead of it in the queue. Total elapsed
-time decomposes cleanly into the **logical model bound** (`WAIT_LIMIT = 70 s`)
-plus a separate, **assumed bounded runtime budget** (`RUNTIME_BUDGET`) for
-non-overlapping critical-path processing and delivery:
+(FIFO fairness, D7). Total elapsed time decomposes into the **maximum sum of
+modeled waits** (`WAIT_LIMIT = 70 s`) plus a separate, **assumed bounded
+runtime budget** (`RUNTIME_BUDGET`) for all remaining **disjoint
+(non-overlapping) critical-path intervals** of runtime processing, timer
+lateness, and message delivery:
 
 1. **Logical model (`WAIT_LIMIT = MAX_GREEN + 2 × CROSS_TIMEOUT` = 70 s):**
    - *Drain 1 (`≤ CROSS_TIMEOUT = 20 s`):* the last car inside entered at most
-     `CROSS_TIMEOUT` ago and leaves strictly before `t_entry + CROSS_TIMEOUT`
-     by assumption (otherwise `T25` latches `Alarm`, exempting P3).
-   - *`Y` green (`≤ MAX_GREEN = 30 s`):* because `X` is already queued in M2
-     before Drain 1 finishes, `MAX_GREEN` starts at `LaneOut(Light(Y, Green))`
-     (`T12a`), and M2 commits `Light(Y, Red)` at `t_overlap + MAX_GREEN`
-     (`T16`, entering `Held.Closing`), or `Y` releases earlier (`T6`, D8).
+     `CROSS_TIMEOUT` ago and leaves before `t_entry + CROSS_TIMEOUT` by
+     assumption (otherwise `T25` latches `Alarm`, exempting P3).
+   - *`Y` green (`≤ MAX_GREEN = 30 s`):* if `Y` is ahead of `X`, `Y` holds
+     `Light(Y, Green)` for at most `MAX_GREEN` after `t_overlap` before `T16`
+     commits `Light(Y, Red)` and enters `Held.Closing` (or `Y` releases
+     earlier via `T6`, D8).
    - *Drain 2 (`≤ CROSS_TIMEOUT = 20 s`):* every car that entered under `Y`
      leaves within `CROSS_TIMEOUT` of its entry (`T16a`, `T19`/`T20`).
-2. **Non-overlapping critical-path runtime allowance (`RUNTIME_BUDGET`):**
-   Intervals that overlap modeled waits (such as `X`'s `Out(X, Request)`
-   transit while Drain 1 is already running, or `Y`'s `Held.Closing`
-   `Revoke` → `RequestRelease` → `T17c` reconciliation while cars are still
-   draining in Drain 2) are **not** double-counted. The non-overlapping
-   critical-path runtime steps are:
-   - *Initial request enqueue/processing* if `X` arrives at an idle/free boundary;
-   - *Drain-boundary exit/timer processing* (`hw` `Exited` enqueue → M2 wakeup
-     and `T20`/`T23`/`T24` `Granted` dispatch);
-   - *Grant-and-activation handoff for `Y`* (`LaneOut(Granted(Y))` → `M1[Y]`
-     wakeup/`Out(Y, RequestGreen)` → M2 wakeup/`LaneIn(RequestGreen(Y))` →
-     `LaneOut(Light(Y, Green))`);
-   - *Empty-lane closing handoff for `Y`* only when Drain 2 = 0 s (`n = 0` at
-     `T16`, e.g., stalled car S8: `LaneOut(Revoke(Y))` → `M1[Y]` →
-     `Out(Y, RequestRelease)` → M2 `T18c`, which is still far less than 20 s);
-   - *Grant-and-activation handoff for `X`* (`LaneOut(Granted(X))` → `M1[X]`
-     wakeup/`Out(X, RequestGreen)` → M2 wakeup/`LaneIn(RequestGreen(X))` →
-     `LaneOut(Light(X, Green))`).
+2. **Disjoint critical-path runtime allowance (`RUNTIME_BUDGET`):**
+   *General rule:* `RUNTIME_BUDGET` covers the sum of all critical-path
+   sub-intervals between `Out(X, Request)` and `LaneOut(Light(X, Green))`
+   that are **not overlapped** by the modeled waits above (overlapping
+   portions are already absorbed and not double-counted). Representative
+   examples of such uncovered tails and phase-boundary intervals include:
+   - any uncovered tail of `Out(X, Request)` → `LaneIn(Request(X))` (including
+     when `X`'s request was enqueued during a drain or green and is dequeued/processed
+     after the phase boundary);
+   - drain-boundary exit processing and timer lateness (`hw` `Exited` enqueue,
+     M2 wakeup, `T20`/`T23`/`T24` `Granted` dispatch, and `MaxGreen` expiry
+     wakeup lateness at `T16`);
+   - normal `T6` release (`CarEntered` → `Out(RequestRelease)` → `T17`/`T18`)
+     or `Held.Closing` reconciliation (`LaneOut(Revoke(Y))` → `M1[Y]` →
+     `Out(Y, RequestRelease)` → M2 `T17c`/`T18c`) whenever closing
+     reconciliation finishes after the last exit (whether Drain 2 is zero or
+     non-zero);
+   - grant-and-activation handoffs (`LaneOut(Granted)` → `M1` wakeup/`Out(RequestGreen)`
+     → M2 wakeup/`LaneIn(RequestGreen)` → `LaneOut(Light(Green))`) for `Y`
+     and `X`.
 
-`RUNTIME_BUDGET` is an explicit assumed bound on these local thread wakeups
-and bounded-queue handoffs—not evidence that Python scheduling meets it, and
-distinct from test `SLACK` (TEST.md §3.4). Because no universal numeric value
-is calibrated across deployment platforms, `RUNTIME_BUDGET` is supplied/validated
-per runtime environment (for nominal test scenarios with shorter crossings,
-TEST.md §2 checks `within WAIT_LIMIT = 70000` directly as a scenario-only
-regression budget).
+`RUNTIME_BUDGET` is an explicit assumed bound on these disjoint runtime
+intervals—not evidence that Python scheduling meets it, and distinct from
+test `SLACK` (TEST.md §3.4). The bound assumes the runtime environment
+supplies and validates a defensible upper budget for these remaining disjoint
+intervals (for nominal test scenarios with shorter crossings, TEST.md §2 checks
+`within WAIT_LIMIT = 70000` directly as a scenario-only regression budget).
 
 **P5 timer epochs, tie rule, and time layers.**
 - *Origin & common effective deadline:* `CROSS_TIMEOUT = 20 s` is measured from
