@@ -1,8 +1,12 @@
 # Single-lane tunnel controller: specification
 
-> **Status: v1 draft.** Section structure follows the airlock worked
-> example's SPEC.md. Everything marked *draft* awaits review by the group
-> (through a PR) before any controller code. §3.4 is still to do.
+> **Status: Issue #1 grant and alarm safety contract (draft).** Section
+> structure follows the airlock worked example's SPEC.md. This draft defines
+> the architectural and protocol changes for **Issue #1**, to be implemented in
+> **Issue #2** (and kept separate from **Issue #5**). Existing baseline code
+> and `scenarios/s1–s11` expected logs reflect the v1 baseline prior to
+> Issue #2; baseline failing evidence for the grant/alarm race is kept
+> separate from this contract.
 
 Ids: J journeys, A/E alternative and exception flows, P properties,
 M state machines, T transitions, D design decisions. They are cited in
@@ -95,21 +99,21 @@ named values. A property holds under the assumptions stated with it and in
 
 | # | Kind | Property | Hazard if violated |
 |---|---|---|---|
-| P1 | safety | *draft* The two lights are never `Green` at the same time. | head-on collision in the tunnel (severe) |
-| P2 | safety | *draft* An end turns `Green` only when the tunnel is empty: every car reported entering (`CarIn`, or `Violation` for a car that entered on red) has been seen leaving (`CarOut`). | a car meets cars still inside, possibly oncoming (severe) |
+| P1 | safety | *draft* The two lights are never `Green` at the same time (modeled applied lights in M2, and logged `Light(d, Green)` / `Light(d, Red)`). | head-on collision in the tunnel (severe) |
+| P2 | safety | *draft* An end turns `Green` only when the tunnel is empty: every car reported entering (`Entered`, or `Violation` for a car that entered on red) has been seen leaving (`Exited`) at the M2 serialization point. | a car meets cars still inside, possibly oncoming (severe) |
 | P3 | bounded response | *draft* An end that requests the lane turns `Green` within `WAIT_LIMIT` = 70 s of its `Request`, unless an alarm comes first. Assumes every car leaves within `CROSS_TIMEOUT` of entering (otherwise E1 applies). | drivers wait for ever at a red light (medium) |
-| P4 | timing | *draft* A `Green` end turns `Red` within `MAX_GREEN` = 30 s of the later of two events: the other end's `Request`, and its own `Light(Green)`. While cars keep waiting at the green end, it does not turn red before `MAX_GREEN`. Unless an alarm comes first. | the other end is starved (P3); a premature switch cuts a platoon short (low) |
+| P4 | timing | *draft* A `Green` end turns `Red` within `MAX_GREEN` = 30 s of the later of two events: the other end's `Request`, and its own `Light(d, Green)`. While cars keep waiting at the green end, it does not turn red before `MAX_GREEN`. Unless an alarm comes first. | the other end is starved (P3); a premature switch cuts a platoon short (low) |
 | P5 | robustness | *draft* If a car has not been seen leaving `CROSS_TIMEOUT` = 20 s after it entered, the alarm sounds at that moment, and only then (E1). Assumes cars leave in the order they entered (no overtaking) and a working car crosses in about `CROSS`. | a stuck car blocks the tunnel with no warning, or false alarms stop traffic for nothing (medium) |
-| P6 | safety | *draft* A car entering at a `Red` end is reported as a `Violation`, and the alarm follows it, with no light turning green in between (E2). No time bound: it is an order of events, checked on the log. Assumes the entry sensor detects every car. | a red-light runner goes unnoticed and may meet oncoming traffic (high) |
+| P6 | safety | *draft* A car entering at a `Red` end is reported as a `Violation` at the M2 serialization point, and the alarm follows it, with no light turning green in between (E2). No time bound: it is an order of events, checked on the log. Assumes the entry sensor detects every car. | a red-light runner goes unnoticed and may meet oncoming traffic (high) |
 | P7 | safety | *draft* After the alarm has sounded, no light turns `Green` (until restart). | traffic resumes past a stuck car or a violation (severe) |
 
 **Derivation of `WAIT_LIMIT` (P3).** P3 is measured from an end's `Request`
-to its `Light(Green)`. In the worst case, end X requests while the lane is
+to its `Light(d, Green)`. In the worst case, end X requests while the lane is
 draining, and the other end Y is ahead of it in the queue (D7). X then waits:
 1. for the drain, at most `CROSS_TIMEOUT`: the last car inside entered at most
    that long ago, and leaves within it by assumption;
 2. while Y is green, at most `MAX_GREEN`: Y is revoked then, because X is
-   queued (T24, T16), or it releases earlier (D8);
+   queued (T16), or it releases earlier (D8);
 3. for the second drain, at most `CROSS_TIMEOUT`.
 
 Total: `MAX_GREEN + 2 × CROSS_TIMEOUT` = 30 + 2 × 20 = 70 s. A request made
@@ -172,11 +176,33 @@ it. A driver who finds the light green drives in without stopping (J2).*
   lane and stays green, for as long as the car stays there (D3): nobody is
   kept waiting by it.
 - The lights and the siren do what they are told. Sensor events from one end
-  reach that end in the order they happened.
+  reach their recipient in the order they happened: `CarWaiting` reaches that
+  end's `EndController`, while `Entered` and `Exited` reach `LaneCoordinator`
+  directly over one FIFO link per end. For a crossing car, the entry end's
+  hardware sends `Entered` before handing the car over to the exit end's
+  hardware, which waits `cross` ms before sending `Exited` (`cross >>` local
+  queue transit), so `Entered` reaches `LaneCoordinator` before `Exited`.
 - Messages from one component to another arrive in the order they were sent
-  (each inbox is a FIFO queue, §3.1). For example, an end's `CarIn` always
-  reaches the coordinator before the `Released` that follows it (T6). There
-  is no order between messages from different senders (D7).
+  (each inbox is a FIFO queue, §3.1). For example, an `EndHardware`'s
+  `Entered` always reaches the coordinator before an `Exited` from the same
+  hardware, and an end's `RequestGreen` always reaches the coordinator after
+  its `Request`. There is no order between messages from different senders (D7).
+- **Physical vs. modeled boundary (open choice for coordinator review).**
+  `LaneCoordinator` (M2) owns the authoritative modeled lights (`light_W`,
+  `light_E`) and logs `Light(d, Green)` / `Light(d, Red)` before sending the
+  asynchronous notification to `EndHardware` (`hwW`, `hwE`). Because `hwW` and
+  `hwE` are separate threads with bounded queues, there is a small transit gap
+  between M2 committing `Light(d, Red)` and `hw` updating the light seen by
+  fake cars: a car that `hw` already saw as entering on `Green` just before
+  `Light(d, Red)` arrived at `hw` can send `Entered(d)` that reaches M2 after
+  M2 committed `light[d] = Red`, causing M2 to classify it as `Violation(d)`
+  (P6 at the serialization point). Similarly, if `n = 0` at `Revoke` (e.g.
+  stalled car, S8), `Light(W, Red)` and `Light(E, Green)` are sent
+  sequentially by M2 (`W` red before `holder = none` and `E` granted), but
+  `hwW` and `hwE` dequeue asynchronously. Test scenarios keep `ORDER_MARGIN`
+  = 500 ms between `Revoke` and scheduled entries; for real-world physical
+  dilemma-zone immunity, the coordinator would need an explicit all-red
+  clearance delay (not in v1/Issue #2, where D2 excludes amber/clearance).
 - Cars only drive through the tunnel. Nobody stops or turns back inside it,
   except a stuck car (E1).
 
@@ -197,7 +223,8 @@ it. A driver who finds the light green drives in without stopping (J2).*
 
 ## 3. Design
 
-> *Draft (step 2): M1, M2, Table 4, the protocol and the S1 diagram, for review.*
+> *Draft (Issue #1 grant and alarm safety contract, for review before Issue #2
+> implementation; separate from Issue #5).*
 
 ### 3.1 Structure
 
@@ -219,50 +246,97 @@ flowchart TB
     siren["siren : Siren (fake)"]
     cars ---|"arrive, enter, leave ↓\n↑ Green, Red"| hwW
     cars ---|"arrive, enter, leave ↓\n↑ Green, Red"| hwE
-    hwW ---|"CarWaiting, Entered, Exited ↓\n↑ Light"| W
-    hwE ---|"CarWaiting, Entered, Exited ↓\n↑ Light"| E
-    W ---|"Request, Released, CarIn, CarOut, Violation ↓\n↑ Granted, Revoke, AllRed"| C
-    E ---|"Request, Released, CarIn, CarOut, Violation ↓\n↑ Granted, Revoke, AllRed"| C
+    hwW ---|"CarWaiting ↓"| W
+    hwE ---|"CarWaiting ↓"| E
+    hwW ---|"Entered(W), Exited(W) ↓\n↑ Light(Green), Light(Red)"| C
+    hwE ---|"Entered(E), Exited(E) ↓\n↑ Light(Green), Light(Red)"| C
+    W ---|"Request, RequestGreen, RequestRelease ↓\n↑ Granted, Revoke, LightApplied, CarEntered, AllRed"| C
+    E ---|"Request, RequestGreen, RequestRelease ↓\n↑ Granted, Revoke, LightApplied, CarEntered, AllRed"| C
     C ---|"Alarm ↓"| siren
     classDef env stroke-dasharray: 5 5
     class cars env
 ```
-**Figure 3.** *Communication diagram (adapted): the active objects at run time
-and the messages they exchange. `W` and `E` are two instances of the same
-class and state machine (M1).*
+**Figure 3.** *Communication diagram (Issue #1 contract): the active objects
+at run time and the messages they exchange. `W` and `E` are two instances of
+the same class and state machine (M1). `C` (M2) is the single serialization
+point for entry/exit occupancy, applied lights, and alarm.*
 
 **The shared resource and its protocol.** The resource is the lane. The
-coordinator owns it and records a holder (the end whose light may be green),
-the number `n` of cars inside, and a FIFO queue of the ends that are waiting.
+coordinator (`C`, M2) is the shared ordering point and owns:
+- the **holder** (`W`, `E`, or `none`),
+- both **applied lights** (`light_W`, `light_E` ∈ `{Red, Green}`, initially `Red`),
+- **entry/exit occupancy** (`n`, cars inside, and the cross timer),
+- the **FIFO queue** of waiting ends, and
+- the **alarm** latch and siren.
+
+Each `EndController` (`W`, `E`, M1) owns only its **waiting queue/count**
+(`waiting` at its stop line) and requests grants and releases from `C`. It
+stays consistent with `C` through `LightApplied(Green/Red)`, `CarEntered`, and
+`AllRed`.
+
 The protocol:
 
-1. **Request.** When a car is waiting at a red end, the end sends `Request`
-   (M1 T1, T7).
-2. **Grant.** The coordinator grants the lane (`Granted`) only when it has no
-   holder and no car is inside (`n = 0`). Requests are served in the order
-   they reach its inbox (D7). The granted end turns green (T3).
-3. **Use.** Each car that enters at the green end is forwarded as `CarIn`.
-   Each car that leaves at the far end is forwarded by that end as `CarOut`.
-   The coordinator counts `n` from these two messages (D1).
-4. **Release.** The holder turns red and sends `Released` once every waiting
-   car has entered (T6, D8). It also does so on `Revoke`, which the
-   coordinator sends when the other end has waited `MAX_GREEN` (T16, D3). If
-   the holder still has cars waiting, it then requests again (T7).
-5. **Drain.** After the release, the coordinator waits until the last car has
-   left (`n` back to 0) before granting the next end (T17–T24).
-6. **Alarm.** If a car is not out within `CROSS_TIMEOUT`, or an end reports a
-   car entering on red (`Violation`), the coordinator latches the alarm. It
-   sounds the siren and sends `AllRed` to both ends (T25, T26, D10).
+1. **Request.** When a car is waiting at an idle red end, the end sends
+   `Request` (M1 T1, T8b).
+2. **Grant and activation (normal grant control).** `C` grants the lane
+   (`Granted`) only when it has no holder, no car is inside (`n = 0`), and no
+   alarm is latched. `Granted` gives M1 **permission to request green**: M1
+   responds with `RequestGreen` (T3). `C` checks authority (`d = holder`),
+   occupancy (`n = 0`), and alarm (`Operating`) and commits the modeled light
+   change `light[d] = Green` (T12a), sending `Light(Green)` to `hw[d]` and
+   `LightApplied(Green)` to M1. If a competing `Request` is already queued when
+   `Light(d, Green)` is applied (or arrives while `light[d] = Green`), `C`
+   starts `MAX_GREEN` (T12a, T15).
+3. **Use (causal entry/exit).** `EndHardware` sends `Entered(d)` and
+   `Exited(d)` **directly to `C`** over one FIFO link per end. `C` classifies
+   `Entered(d)` against its authoritative `light[d]`: if `Green`, `C`
+   increments `n`, starts `CROSS_TIMEOUT`, and notifies M1 with `CarEntered`
+   (T13); on `Exited(d)`, `C` decrements `n` and stops the oldest `Cross`
+   deadline (T14, T19, T20).
+4. **Release (normal handover).** Once M1's last waiting car has entered
+   (`CarEntered` with `waiting = 1`, T6) or on `Revoke` (T7), M1 sends
+   `RequestRelease` to `C`. `C` applies `light[d] = Red` (sending `Light(Red)`
+   to `hw[d]` and `LightApplied(Red)` to M1) **before** releasing `holder = none`
+   (T17, T18). If M1 still has cars waiting when `LightApplied(Red)` arrives,
+   it requests again (T8b).
+5. **Drain.** After the release, `C` waits until `n = 0` before granting the
+   next queued end (T19–T24).
+6. **Alarm (atomic shutdown).** If `Timeout(Cross)` fires (T25) or `C`
+   observes `Entered(d)` while `light[d] = Red` (`Violation(d)`, T26), `C` in
+   the **same atomic transition** without waiting for acknowledgments:
+   clears every crossing deadline (`ClearTimer(Cross)`), stops `MAX_GREEN`
+   (`StopTimer(MaxGreen)`), applies both reds (`light_W = Red`, `light_E = Red`,
+   sending `Light(Red)` to `hwW`/`hwE` and `AllRed` to `W`/`E`), latches
+   `Alarm`, and sounds `Alarm` on the siren. No post-fault activation can take
+   effect: any in-flight `RequestGreen` (before-siren activation attempt) or
+   later `Request`/`RequestGreen` (after-siren attempt) arriving in `Alarm` is
+   ignored.
 
-P1 and P2 follow from rule 2: at most one end ever holds the lane, an end is
-green only while it holds it, and the lane is granted only when it is empty.
+**Event generation, serialization, actuation, and log order.**
+1. *Sensor event generation:* `EndHardware` emits `CarWaiting` to M1 and
+   `Entered(d)` / `Exited(d)` directly to M2 (`C`).
+2. *M2 processing and classification:* `C` dequeues one message at a time from
+   its single inbox. At this common serialization point, `Entered(d)` is
+   classified as a normal entry (`light[d] = Green`) or `Violation(d)`
+   (`light[d] = Red`), and `RequestGreen(d)` is checked against authority,
+   `n = 0`, and `Operating`.
+3. *Modeled actuation:* `C` updates `light_W` / `light_E` in its own state
+   atomically with the transition.
+4. *Log order vs. hardware effectiveness:* Following D9, `C` logs all outputs
+   of a transition (e.g. `LaneOut(Light(d, Green))` or `LaneOut(Violation(d))`,
+   `LaneOut(Light(W, Red))`, …, `LaneOut(Alarm)`) **before** sending them.
+   `EndHardware` receives `Light(Green)` / `Light(Red)` asynchronously and
+   updates the light visible to fake cars when it dequeues that message.
+
+P1, P2, P6, and P7 follow by design from M2 owning both applied lights,
+occupancy, and the alarm latch at a single serialization point.
 
 #### Table 4. Messages
 
 *Draft.* What is logged, and by whom (D9):
-- the ends log what they receive from their hardware (`In`) and everything they send (`Out`);
-- the coordinator logs what it sends (`LaneOut`) and its own timeouts (`LaneIn`);
-- messages from an end to the coordinator are logged once, by the end;
+- the ends log `CarWaiting` received from their hardware (`In`) and everything they send to `C` (`Out`);
+- the coordinator logs `Entered` and `Exited` received from hardware (`LaneIn`), its own timeouts (`LaneIn`), its `Violation` classification (`LaneOut`), and everything it sends (`LaneOut`);
+- messages between an end and the coordinator are logged once, by the sender;
 - messages between the cars and the hardware are not logged.
 
 Each component logs a transition's outputs before it sends them (D9), so the
@@ -273,32 +347,34 @@ log follows causality and the expected logs are deterministic.
 | arrive, enter, leave | cars → hardware | a car reaches the stop line, drives in when green, leaves at the far end | not logged |
 | `Green`, `Red` | hardware → cars | the light the drivers see | not logged |
 | `CarWaiting` | hardware → end | the waiting sensor: one event per car at the stop line (also on green) | `In(W, CarWaiting)` |
-| `Entered` | hardware → end | the entry sensor: a car drove into the tunnel at this end | `In(W, Entered)` |
-| `Exited` | hardware → end | the exit sensor: a car left the tunnel at this end | `In(E, Exited)` |
-| `Light(Green)`, `Light(Red)` | end → hardware | set this end's light | `Out(W, Light(Green))` |
+| `Entered` | hardware → coordinator | the entry sensor: a car drove into the tunnel at this end (direct, causal) | `LaneIn(Entered(W))` |
+| `Exited` | hardware → coordinator | the exit sensor: a car left the tunnel at this end (direct, causal) | `LaneIn(Exited(E))` |
 | `Request` | end → coordinator | a car is waiting: ask for the lane | `Out(W, Request)` |
-| `Released` | end → coordinator | this end is red again and gives the lane back | `Out(W, Released)` |
-| `CarIn` | end → coordinator | a car entered here (forwarded `Entered`) | `Out(W, CarIn)` |
-| `CarOut` | end → coordinator | a car left here (forwarded `Exited`) | `Out(E, CarOut)` |
-| `Violation` | end → coordinator | a car entered while this end was red | `Out(W, Violation)` |
-| `Granted` | coordinator → end | this end now holds the lane | `LaneOut(Granted(W))` |
+| `RequestGreen` | end → coordinator | granted end asks coordinator to commit `Green` | `Out(W, RequestGreen)` |
+| `RequestRelease` | end → coordinator | end asks coordinator to apply `Red` and release the lane | `Out(W, RequestRelease)` |
+| `Granted` | coordinator → end | permission for this end to request green (`RequestGreen`) | `LaneOut(Granted(W))` |
 | `Revoke` | coordinator → end | give the lane back (`MAX_GREEN` expired) | `LaneOut(Revoke(W))` |
-| `AllRed` | coordinator → end | the alarm is latched: go red and stay red | `LaneOut(AllRed(W))` |
+| `Light(Green)`, `Light(Red)` | coordinator → hardware | authoritative modeled light committed by M2, sent asynchronously to hardware | `LaneOut(Light(W, Green))` |
+| `LightApplied(Green)`, `LightApplied(Red)` | coordinator → end | notify end that M2 committed the modeled light change | `LaneOut(LightApplied(W, Green))` |
+| `CarEntered` | coordinator → end | notify end that M2 accepted a normal entry at this end | `LaneOut(CarEntered(W))` |
+| `Violation` | coordinator (internal) | M2 classified `Entered(d)` as a red-entry violation at the serialization point | `LaneOut(Violation(W))` |
+| `AllRed` | coordinator → end | the alarm is latched: enter `Alarm` and stay red | `LaneOut(AllRed(W))` |
 | `Alarm` | coordinator → siren | sound the siren | `LaneOut(Alarm)` |
 | `StartTimer(Cross, ms)` | coordinator → its cross timer | add a deadline `ms` from now (one per car inside, FIFO) (D11) | `LaneOut(StartTimer(Cross, 20000))` |
 | `StopTimer(Cross)` | coordinator → its cross timer | remove the oldest deadline (the car that left) | `LaneOut(StopTimer(Cross))` |
 | `ClearTimer(Cross)` | coordinator → its cross timer | remove every deadline: the alarm has latched, and no car is waited for any more (T25, T26) | `LaneOut(ClearTimer(Cross))` |
 | `Timeout(Cross)` | cross timer → coordinator | the oldest deadline passed: a car is late | `LaneIn(Timeout(Cross))` |
-| `StartTimer(MaxGreen, ms)` | coordinator → its green timer | start (or restart) the `MAX_GREEN` timer | `LaneOut(StartTimer(MaxGreen, 30000))` |
+| `StartTimer(MaxGreen, ms)` | coordinator → its green timer | start (or restart) `MAX_GREEN` (only when applied green and competing request both hold) | `LaneOut(StartTimer(MaxGreen, 30000))` |
 | `StopTimer(MaxGreen)` | coordinator → its green timer | stop it; nothing happens if it is not running | `LaneOut(StopTimer(MaxGreen))` |
-| `Timeout(MaxGreen)` | green timer → coordinator | the other end has waited `MAX_GREEN` | `LaneIn(Timeout(MaxGreen))` |
+| `Timeout(MaxGreen)` | green timer → coordinator | the other end has waited `MAX_GREEN` while applied green holds | `LaneIn(Timeout(MaxGreen))` |
 
 Times in the log are in milliseconds, in real time (§2.2: `CROSS_TIMEOUT` = 20 000, `MAX_GREEN` = 30 000).
 
 ### 3.2 Main scenario with internal interactions (S1)
 
-*Draft.* One car crosses from west to east with the tunnel empty (J1). The
-expected log of S1 is copied from this diagram (TEST.md 3.3).
+*Draft (Issue #1 contract, for Issue #2).* One car crosses from west to
+east with the tunnel empty (J1). Note: `scenarios/s1_main.expected.txt`
+remains at the v1 baseline until Issue #2 updates the code and expected logs.
 
 ```mermaid
 sequenceDiagram
@@ -306,57 +382,62 @@ sequenceDiagram
     participant HW as west hardware
     participant W as W (end)
     participant C as C (coordinator)
-    participant E as E (end)
     participant HE as east hardware
     Note left of Car: t = 0 ms
     Car->>HW: arrive
     HW->>W: CarWaiting
     Note over W: T1
     W->>C: Request
-    Note over C: T12
+    Note over C: T12 (holder = W)
     C->>W: Granted
     Note over W: T3
-    W->>HW: Light(Green)
+    W->>C: RequestGreen
+    Note over C: T12a (light_W = Green)
+    C->>HW: Light(Green)
+    C->>W: LightApplied(Green)
+    Note over W: T3b (Green)
     HW->>Car: Green
     Car->>HW: enter
-    HW->>W: Entered
-    Note over W: T6 (no car waiting any more)
-    W->>C: CarIn
-    W->>HW: Light(Red)
-    W->>C: Released
-    HW->>Car: Red
-    Note over C: T13
+    HW->>C: Entered(W)
+    Note over C: T13 (n = 1)
     C->>C: StartTimer(Cross, CROSS_TIMEOUT)
-    Note over C: T17 (n = 1: drain)
+    C->>W: CarEntered
+    Note over W: T6 (waiting = 1 -> 0)
+    W->>C: RequestRelease
+    Note over C: T17 (light_W = Red, holder = none)
     C->>C: StopTimer(MaxGreen)
+    C->>HW: Light(Red)
+    C->>W: LightApplied(Red)
+    Note over W: T8a (Idle)
+    HW->>Car: Red
     Note left of Car: t ≈ CROSS (fake crossing time)
     Car->>HE: leave
-    HE->>E: Exited
-    Note over E: T10
-    E->>C: CarOut
-    Note over C: T20, then T22 (queue empty: Free)
+    HE->>C: Exited(E)
+    Note over C: T20, then T22 (n = 0, queue empty: Free)
     C->>C: StopTimer(Cross)
 ```
-**Figure 4.** *Sequence diagram of the main scenario S1, with the
-interactions inside the tunnel. W turns red as soon as its only car has
-entered (D8), and the coordinator frees the lane once that car has left.*
+**Figure 4.** *Sequence diagram of the main scenario S1 under the Issue #1
+contract. `W` asks for green (`RequestGreen`), `C` commits `Light(W, Green)`
+and receives `Entered(W)`/`Exited(E)` directly, and `C` applies `Light(W, Red)`
+before releasing `holder`.*
 
-Expected log of S1, as it follows from Figure 4 (shown here for review; the
-file itself is written in the test-first step):
+Illustrative Issue #2 log of S1, as it follows from Figure 4:
 
 ```text
 In(W, CarWaiting)
 Out(W, Request)
 LaneOut(Granted(W))
-Out(W, Light(Green))
-In(W, Entered)
-Out(W, CarIn)
-Out(W, Light(Red))
-Out(W, Released)
+Out(W, RequestGreen)
+LaneOut(Light(W, Green))
+LaneOut(LightApplied(W, Green))
+LaneIn(Entered(W))
 LaneOut(StartTimer(Cross, 20000))       # P5: CROSS_TIMEOUT
+LaneOut(CarEntered(W))
+Out(W, RequestRelease)
 LaneOut(StopTimer(MaxGreen))
-In(E, Exited)
-Out(E, CarOut)
+LaneOut(Light(W, Red))
+LaneOut(LightApplied(W, Red))
+LaneIn(Exited(E))
 LaneOut(StopTimer(Cross))
 ```
 
@@ -368,9 +449,10 @@ current state is ignored: it is logged, and nothing else happens (D5).
 
 #### M1 – end controller (W, E)
 
-*Draft.* Variable: `waiting`, the number of cars at this end's stop line that
-have not entered yet. Invariant: `waiting ≥ 1` in `Requesting` and `Green`,
-and `waiting = 0` in `Idle`.
+*Draft (Issue #1 contract).* Variable: `waiting`, the number of cars at this
+end's stop line that have not entered yet. Invariant: `waiting = 0` in `Idle`,
+`waiting ≥ 1` in `Requesting`, `Activating`, and `Green`, and `waiting ≥ 0` in
+`Releasing`.
 
 ```mermaid
 stateDiagram-v2
@@ -380,34 +462,47 @@ stateDiagram-v2
         [*] --> Idle
         Idle --> Requesting: T1 CarWaiting / waiting = 1, Request
         Requesting --> Requesting: T2 CarWaiting / waiting += 1
-        Requesting --> Green: T3 Granted / Light(Green)
+        Requesting --> Activating: T3 Granted / RequestGreen
+        Activating --> Activating: T3a CarWaiting / waiting += 1
+        Activating --> Green: T3b LightApplied(Green)
         Green --> Green: T4 CarWaiting / waiting += 1
-        Green --> Green: T5 Entered [waiting > 1] / waiting -= 1, CarIn
-        Green --> Idle: T6 Entered [waiting = 1] / waiting = 0, CarIn, Light(Red), Released
-        Green --> Requesting: T7 Revoke / Light(Red), Released, Request
-        Idle --> Idle: T8 Entered / Violation
-        Requesting --> Requesting: T9 Entered / Violation
+        Green --> Green: T5 CarEntered [waiting > 1] / waiting -= 1
+        Green --> Releasing: T6 CarEntered [waiting = 1] / waiting = 0, RequestRelease
+        Green --> Releasing: T7 Revoke / RequestRelease
+        Releasing --> Releasing: T7a CarWaiting / waiting += 1
+        Releasing --> Releasing: T7b CarEntered [waiting > 0] / waiting -= 1
+        Releasing --> Releasing: T7c CarEntered [waiting = 0]
+        Releasing --> Idle: T8a LightApplied(Red) [waiting = 0]
+        Releasing --> Requesting: T8b LightApplied(Red) [waiting > 0] / Request
     }
-    Operating --> Alarm: T11 AllRed / Light(Red)
+    Operating --> Alarm: T11 AllRed
 ```
-**Figure 5.** *State machine M1, of an end controller, with transitions T1 to
-T11. T10 is an internal transition of `Operating`: `Exited / CarOut`, in every
-substate, with no change of state. `Alarm` is latched (D10).*
+**Figure 5.** *State machine M1, of an end controller, under the Issue #1
+contract. M1 no longer drives `Light(...)` or receives `Entered`/`Exited`
+from hardware; `T8`–`T10` of v1 moved into M2. `Alarm` is latched (D10).*
 
-Ignored messages (D5):
-- `Granted` in `Idle` and `Green`: the coordinator never sends it there.
-- `Revoke` in `Idle` and `Requesting`: this happens in normal operation, when
-  the end released the lane on its own (T6) just as the coordinator sent
-  `Revoke`.
-- every message in `Alarm`.
+**M1 delta vs. v1 baseline:**
+- *Removed:* `T8`, `T9` (`Entered / Violation` moved to M2 `T26`); `T10` (`Exited / CarOut` moved to M2 `T14`/`T19`/`T20`); `Light(Green)`/`Light(Red)` outputs (M2 now owns applied lights).
+- *Changed:* `T3` sends `RequestGreen` and enters `Activating`; `T5`/`T6` trigger on `CarEntered` from M2; `T6`/`T7` send `RequestRelease` and enter `Releasing`; `T11` (`AllRed`) enters `Alarm` with no `Light(Red)` output from M1.
+- *Added:* `T3a`, `T3b`, `T7a`, `T7b`, `T7c`, `T8a`, `T8b`.
+
+Ignored / stale messages in M1 (D5):
+- `Granted` outside `Requesting`: ignored.
+- `Revoke` outside `Green` (e.g., in `Idle`, `Requesting`, `Activating`, or `Releasing` when M1 already requested release on `T6`): ignored.
+- `LightApplied(Green)` outside `Activating`; `LightApplied(Red)` outside `Releasing`: ignored.
+- `CarEntered` in `Idle`, `Requesting`, `Activating`: ignored.
+- every message (`CarWaiting`, `Granted`, `Revoke`, `LightApplied`, `CarEntered`, `AllRed`) in `Alarm`: ignored.
 
 #### M2 – lane coordinator
 
-*Draft.* Variables: `holder` (W, E or none), `n` (cars inside, ≥ 0), and
-`queue` (waiting ends, FIFO, without repeats). `Free` means no holder,
-`n = 0` and an empty queue. `Held` means there is a holder, and every car
-inside entered at the holder's end. `Draining` means there is no holder and
-`n > 0`.
+*Draft (Issue #1 contract).* Variables: `holder` (`W`, `E` or `none`),
+`light_W`, `light_E` (`Red` or `Green`, initially `Red`), `n` (cars inside, ≥ 0),
+and `queue` (waiting ends, FIFO, without repeats). `Free` means `holder = none`,
+`n = 0`, `queue = []`, `light_W = light_E = Red`. `Held.GrantPending` means
+`holder ≠ none`, `n = 0`, `light_W = light_E = Red`. `Held.Active` means
+`holder ≠ none`, `light[holder] = Green`, `light[other] = Red`, and every car
+inside entered at `holder`. `Draining` means `holder = none`, `n > 0`, and
+`light_W = light_E = Red`.
 
 ```mermaid
 stateDiagram-v2
@@ -416,51 +511,48 @@ stateDiagram-v2
     state Operating {
         state empty <<choice>>
         [*] --> Free
-        Free --> Held: T12 Request(d) / holder = d, Granted(d)
-        Held --> Held: T13 CarIn(d) [d = holder] / n += 1, StartTimer(Cross)
-        Held --> Held: T14 CarOut(d) [d ≠ holder, n > 0] / n -= 1, StopTimer(Cross)
-        Held --> Held: T15 Request(d) [d ≠ holder, queue empty] / queue = [d], StartTimer(MaxGreen)
-        Held --> Held: T16 Timeout(MaxGreen) / Revoke(holder)
-        Held --> Draining: T17 Released(d) [d = holder, n > 0] / StopTimer(MaxGreen), holder = none
-        Held --> empty: T18 Released(d) [d = holder, n = 0] / StopTimer(MaxGreen), holder = none
-        Draining --> Draining: T19 CarOut(d) [n > 1] / n -= 1, StopTimer(Cross)
-        Draining --> empty: T20 CarOut(d) [n = 1] / n = 0, StopTimer(Cross)
+        Free --> Held.GrantPending: T12 Request(d) / holder = d, Granted(d)
+        Held.GrantPending --> Held.Active: T12a RequestGreen(d) [d = holder] / light[d] = Green, Light(d, Green), LightApplied(d, Green), [if queue != []: StartTimer(MaxGreen)]
+        Held.GrantPending --> Held.GrantPending: T12b Request(d) [d != holder, d not in queue] / append d to queue
+        Held.Active --> Held.Active: T13 Entered(d) [d = holder] / n += 1, StartTimer(Cross), CarEntered(d)
+        Held.Active --> Held.Active: T14 Exited(d) [d != holder, n > 0] / n -= 1, StopTimer(Cross)
+        Held.Active --> Held.Active: T15 Request(d) [d != holder, queue empty] / queue = [d], StartTimer(MaxGreen)
+        Held.Active --> Held.Active: T16 Timeout(MaxGreen) / Revoke(holder)
+        Held.Active --> Draining: T17 RequestRelease(d) [d = holder, n > 0] / StopTimer(MaxGreen), light[d] = Red, Light(d, Red), LightApplied(d, Red), holder = none
+        Held.Active --> empty: T18 RequestRelease(d) [d = holder, n = 0] / StopTimer(MaxGreen), light[d] = Red, Light(d, Red), LightApplied(d, Red), holder = none
+        Draining --> Draining: T19 Exited(d) [n > 1] / n -= 1, StopTimer(Cross)
+        Draining --> empty: T20 Exited(d) [n = 1] / n = 0, StopTimer(Cross)
         Draining --> Draining: T21 Request(d) [d not in queue] / append d to queue
         empty --> Free: T22 [queue empty]
-        empty --> Held: T23 [queue = d] / holder = d, queue = [], Granted(d)
-        empty --> Held: T24 [queue = d, e] / holder = d, queue = [e], Granted(d), StartTimer(MaxGreen)
+        empty --> Held.GrantPending: T23 [queue = d] / holder = d, queue = [], Granted(d)
+        empty --> Held.GrantPending: T24 [queue = d, e] / holder = d, queue = [e], Granted(d)
     }
-    Operating --> Alarm: T25 Timeout(Cross) / ClearTimer(Cross), StopTimer(MaxGreen), AllRed(W), AllRed(E), Alarm
-    Operating --> Alarm: T26 Violation(d) / ClearTimer(Cross), StopTimer(MaxGreen), AllRed(W), AllRed(E), Alarm
+    Operating --> Alarm: T25 Timeout(Cross) / ClearTimer(Cross), StopTimer(MaxGreen), light_W = light_E = Red, Light(W, Red), Light(E, Red), AllRed(W), AllRed(E), Alarm
+    Operating --> Alarm: T26 Entered(d) [light[d] = Red] / Violation(d), ClearTimer(Cross), StopTimer(MaxGreen), light_W = light_E = Red, Light(W, Red), Light(E, Red), AllRed(W), AllRed(E), Alarm
 ```
-**Figure 6.** *State machine M2, of the lane coordinator, with transitions T12
-to T26. `empty` is a choice, reached when the lane has no holder and no car
-inside. `StartTimer(Cross)` and `StartTimer(MaxGreen)` stand for
+**Figure 6.** *State machine M2, of the lane coordinator, under the Issue #1
+contract. `empty` is a choice reached when the lane has no holder and `n = 0`.
+`StartTimer(Cross)` and `StartTimer(MaxGreen)` stand for
 `StartTimer(Cross, CROSS_TIMEOUT)` and `StartTimer(MaxGreen, MAX_GREEN)`.
 `Alarm` is latched (D10).*
 
-Notes:
-- In `Held` the queue holds at most the other end. In `Draining` it can hold
-  both ends: the end that was revoked asks again behind the one that waited
-  (T7, T21). That is why T24 starts `MAX_GREEN` for the end left in the queue.
-- In T18, `n = 0` at a release happens only after a `Revoke`, when every car
-  that entered during the green has already left (or none entered, as with a
-  stalled car, S8). After T6, the car that just entered is still inside.
-- T25 and T26 stop every timer, so that none runs in `Alarm` (D10). The
-  deadline that fired in T25 is only the oldest one: with more than one car
-  inside, the others are still pending, so `ClearTimer(Cross)` removes them
-  all, and not `StopTimer(Cross)`, which removes only the oldest (S11).
+**M2 delta vs. v1 baseline:**
+- *Split `Held`:* `Held.GrantPending` (`light[holder] = Red`, awaiting `RequestGreen`) and `Held.Active` (`light[holder] = Green`).
+- *Added:* `T12a` (checks authority `d = holder`, occupancy `n = 0`, and `Operating`, commits `light[d] = Green`, starts `MaxGreen` if `queue` non-empty); `T12b` (queues competing `Request` during `GrantPending` without starting `MaxGreen`).
+- *Changed:* `T13`/`T14`/`T19`/`T20` consume `Entered(d)`/`Exited(d)` directly from `EndHardware` (`T13` also sends `CarEntered(d)`); `T17`/`T18` trigger on `RequestRelease(d)` and apply `Light(d, Red)` + `LightApplied(d, Red)` **before** clearing `holder = none`; `T24` enters `Held.GrantPending` without starting `MaxGreen` (moved to `T12a`); `T25`/`T26` clear `Cross`, stop `MaxGreen`, apply both reds (`Light(W, Red)`, `Light(E, Red)`, `AllRed(W)`, `AllRed(E)`), latch `Alarm`, and sound `Alarm` in one atomic transition (`T26` fires on `Entered(d)` whenever `light[d] = Red` in `Operating`).
 
-Ignored messages (D5):
-- `Request` from the holder, or from an end already in the queue.
-- `Released` from an end that is not the holder: a correct end never sends
-  it, but the coordinator does not rely on that.
-- `CarIn` in `Free` and `Draining`, and from an end that is not the holder:
-  an end forwards `CarIn` only while green, and an end on red sends
-  `Violation` instead.
-- `CarOut` with `n = 0` (a ghost exit: excluded in §2.4).
-- `Timeout(MaxGreen)` outside `Held` (it is always stopped before then).
-- every message in `Alarm`.
+Notes:
+- `MAX_GREEN` starts only when **applied green (`light[holder] = Green`) and a competing `Request` both hold** (`T12a` when `queue` is non-empty, or `T15` when `Request` arrives in `Held.Active`).
+- In `T18`, `n = 0` at a release happens after a `Revoke` when every car that entered under the green has already left, or when no car entered (e.g. a stalled car, S8).
+- `T25` and `T26` clear every pending cross deadline (`ClearTimer(Cross)`), stop `MaxGreen`, apply both reds, latch `Alarm`, and send `Alarm` without waiting for acknowledgments.
+
+Ignored / stale messages in M2 (D5):
+- `Request(d)` from `holder`, or from an end already in `queue`.
+- `RequestGreen(d)` outside `Held.GrantPending`, or from `d != holder`: ignored (in particular, an in-flight `RequestGreen` arriving after `Alarm` latches — a before-siren activation attempt — cannot take effect).
+- `RequestRelease(d)` outside `Held.Active`, or from `d != holder`: ignored.
+- `Exited(d)` with `n = 0` (ghost exit, excluded in §2.4), or in `Held.Active` with `d = holder`.
+- `Timeout(MaxGreen)` outside `Held.Active`: ignored.
+- every message (`Request`, `RequestGreen`, `RequestRelease`, `Entered`, `Exited`, `Timeout(Cross)`, `Timeout(MaxGreen)`) in `Alarm`: ignored (including after-siren activation attempts).
 
 ### 3.4 Implementation modules and dependencies
 
@@ -486,14 +578,15 @@ in `tests/`.
 ```mermaid
 flowchart TB
     system --> end_controller & lane_coordinator & hardware
-    end_controller --> messages & inbox & run_context & hardware
-    lane_coordinator --> messages & inbox & run_context & times
+    end_controller --> messages & inbox & run_context
+    lane_coordinator --> messages & inbox & run_context & times & hardware
     hardware --> messages & inbox & run_context
     system --> times & run_context
     runner["tests/scenario_runner"] --> system
 ```
-**Figure 7.** *Module dependencies (an arrow means "imports"). `end_controller`
-imports `hardware` only for the type of the hardware's inbox.*
+**Figure 7.** *Module dependencies (an arrow means "imports").
+`lane_coordinator` imports `hardware` only for the type of the hardware's
+inbox (Issue #2).*
 
 **Implementation choices.**
 - **Timers.** The cross timer (one deadline per car, FIFO, D11) and the green
@@ -503,8 +596,10 @@ imports `hardware` only for the type of the hardware's inbox.*
 - **`step` of M2 takes the times** as a third, constant argument, so that
   `StartTimer` carries its duration while the function stays pure.
 - **Logging (D9).** A thread logs all the outputs of a transition, then sends
-  them. The ends log only hardware events as `In`; the coordinator's commands
-  are logged once, by the coordinator.
+  them. The ends log `CarWaiting` as `In`; the coordinator logs `Entered`,
+  `Exited`, and timeouts as `LaneIn`, and its outputs (`Violation`, `Light`,
+  `LightApplied`, `CarEntered`, `Granted`, `Revoke`, `AllRed`, `Alarm`, timer
+  commands) as `LaneOut`.
 - **Failures.** A thread that raises records the error in the run context,
   which sets the stop flag; the error is re-raised, and the test fails with it.
 - **Speed.** The test driver divides every time by `SPEED`, and converts the
@@ -532,9 +627,10 @@ imports `hardware` only for the type of the hardware's inbox.*
 | D5 | *draft* Events with no transition in a state are ignored (logged, no output), except a car entering on red (P6) | robustness, design conformance |
 | D6 | *draft* Times are given to the system at start | tests run faster with shorter times |
 | D7 | *draft* Requests are served first come, first served: in the order they reach the coordinator's inbox | the single inbox already orders them; no extra state. S5 accepts either order (`or`) |
-| D8 | *draft* An end gives the lane back as soon as no car is waiting at it (T6), not only on `Revoke` | an idle end never holds the lane; `MAX_GREEN` only matters under continuous traffic |
-| D9 | *draft* Each message is logged once: hardware events by the receiving end, messages between components by the sender, timeouts by their owner. A transition's outputs are logged before they are sent | the actual log follows causality, so expected logs need `or` only for real races |
-| D10 | *draft* The alarm is latched: all red, siren on, every timer stopped (`ClearTimer(Cross)`, `StopTimer(MaxGreen)`), every later event ignored, until the system is restarted (recovery excluded, §2.4) | smallest safe model; same choice as the airlock's latched fault |
+| D8 | *draft* An end requests release (`RequestRelease`) as soon as no car is waiting at it (T6), not only on `Revoke`; M2 applies `Red` before releasing `holder` | an idle end never holds the lane; `MAX_GREEN` only matters under continuous traffic |
+| D9 | *draft* Each message is logged once: `CarWaiting` by the receiving end (`In`), `Entered`/`Exited` by M2 (`LaneIn`), messages between components by the sender (`Out`/`LaneOut`), timeouts by M2 (`LaneIn`). A transition's outputs are logged before they are sent | the actual log follows causality at the serialization point, so expected logs need `or` only for real races |
+| D10 | *draft* The alarm is latched: M2 clears every crossing deadline (`ClearTimer(Cross)`), stops `MAX_GREEN`, applies both reds (`Light(W, Red)`, `Light(E, Red)`, `AllRed(W)`, `AllRed(E)`), latches `Alarm`, and sounds `Alarm` in one atomic transition without waiting for acknowledgments; every later event is ignored until restart (recovery excluded, §2.4) | smallest safe model; no post-fault activation can take effect (P7) |
 | D11 | *draft* `CROSS_TIMEOUT` follows the oldest car inside: one deadline per car, kept FIFO by the cross timer (`StartTimer(Cross)` per entry, `StopTimer(Cross)` per exit, `ClearTimer(Cross)` when the alarm latches) | single lane with no overtaking means cars leave in the order they entered; the decision function stays clock-free and the log deterministic |
-| D12 | *draft* An end that detects a car entering on red reports `Violation`; only the coordinator drives the alarm | one owner for the alarm; the end is the one that knows its light |
+| D12 | *draft* Red-entry `Violation` is observed at the M2 serialization point (`Entered(d)` when `light[d] = Red`); M2 owns the alarm and both applied lights | one serialization point eliminates races between grant activation and red-entry/alarm (P2, P6, P7) |
 | D13 | *draft* The lane is granted only when it is empty (`n = 0`), even to the end the cars inside came from | one simple rule makes P2 hold and keeps M2 small (no "same direction" case) |
+| D14 | *draft* `Granted` gives M1 permission to request green (`RequestGreen`), and M2 checks authority, `n = 0`, and `Operating` before committing `Light(d, Green)`; `MAX_GREEN` starts only when applied green and a competing request both hold | prevents stale in-flight grants from turning a light green after an alarm or while occupied (P2, P4, P7) |

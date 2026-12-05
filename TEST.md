@@ -1,9 +1,14 @@
 # Single-lane tunnel controller: test plan
 
-> **Status: v1 draft.** Structure follows the airlock worked example's TEST.md.
-> Everything marked *draft* awaits review by the group. Expected logs are
-> **not** written here: they come from a session that has not seen the code
-> (`derive-expected-log` skill), and are reviewed by us.
+> **Status: Issue #1 grant and alarm safety contract (draft).** Structure
+> follows the airlock worked example's TEST.md. This draft updates the test
+> plan for **Issue #1**, to be implemented in **Issue #2** (and kept separate
+> from **Issue #5**). Existing `scenarios/s1–s11` expected logs are **not**
+> edited here and remain at the v1 baseline until Issue #2; baseline failing
+> evidence for the grant/alarm race is kept separate from this contract.
+> Expected logs are **not** written here: they come from a fresh
+> `derive-expected-log` session that reads only SPEC.md, TEST.md, the
+> scenario inputs, and `tracecheck/README.md`, and are reviewed by us.
 
 This plan says how the specification in [SPEC.md](SPEC.md) is verified: what
 is tested, and when that is enough (sections 1 and 2), and how the tests are
@@ -18,7 +23,8 @@ messages the system must log, written from the specification.
 
 1. **Coverage.** The scenarios exercise every journey (J1–J3), every
    alternative and exception flow (A1, A2, E1, E2), and every transition of
-   M1 and M2 (T1–T26), as section 2 shows.
+   M1 and M2 (T1–T26 and Issue #1 deltas `T3a`, `T3b`, `T7a`–`T7c`, `T8a`,
+   `T8b`, `T12a`, `T12b`; v1 `T8`–`T10` moved into M2), as section 2 shows.
 2. **Requirements verification.**
    - Every property (P1–P7) is challenged by at least one scenario.
    - The actual logs match the expected logs, time bounds included.
@@ -72,9 +78,68 @@ transitions that no earlier scenario covers.
 | S9 | Red-light runner missed by the waiting sensor | `car 1 at 0 from e sneaks` | car 1 enters at an idle red end: `Violation`, alarm, both red | E2, P1, P6, P7 | T8 |
 | S10 | Two cars wait at a red end while the lane drains | `car 1 at 0 from e`, `car 2 at 5000 from w`, `car 3 at 7000 from w` | W asks at 5000 and counts car 3 while still red; W green once car 1 has left (12500); both W cars cross under that green (entries at 14500, 16500), W releases after the second | J2, J3, P1, P2, P3 | T2 |
 | S11 | Stuck car with another car behind it (regression: alarm timers) | `car 1 at 0 from w stuck`, `car 2 at 1000 from w` | both cars enter (2000, 4000); car 1 never leaves, so car 2 cannot either; alarm at 22000; no further `Timeout(Cross)` for car 2 (its deadline is cleared) | E1, P1, P5 (both bounds), P7 | — |
+| S12 | *Planned (Issue #2):* Normal grant control and handover with queued request | `car 1 at 0 from w`, `car 2 at 5000 from e`, `car 3 at 11500 from w` | W granted, sends `RequestGreen`, M2 commits `Light(W, Green)`; E and W queue while draining (`11500` ≥ `ORDER_MARGIN` before `12500` exit); on `12500` exit, E gets `Granted(E)`, sends `RequestGreen(E)`, M2 commits `Light(E, Green)` and starts `MAX_GREEN` only then; E applies `Red` before releasing `holder`, then W gets green after E drains (`25000`) | J3, P1, P2, P3, P4 | T3b, T8a, T12a, T12b (Issue #1 deltas) |
+| S13 | *Planned (Issue #2):* Before-siren activation attempt (deterministic causal hold) | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (with causal hold on `W`'s `RequestGreen` until `Alarm` latches) | `W` receives `Granted(W)` and sends `RequestGreen(W)` before `Alarm`; causal barrier holds `RequestGreen(W)` in transit until M2 processes `Entered(E)` (`Violation(E)` -> atomic `Alarm`); `RequestGreen(W)` then arrives in `Alarm` and is ignored (cannot take effect); `AllRed` moves `W`, `E` to `Alarm` | E2, P1, P6, P7 | `RequestGreen` ignored in `Alarm` |
+| S14 | *Planned (Issue #2):* After-siren activation attempt | `car 1 at 0 from w sneaks`, `car 2 at 5000 from e` | `car 1` triggers `Violation(W)` and atomic `Alarm` at `0` ms; `W`, `E` enter `Alarm`; `car 2` arrives at `5000` ms (`>> ORDER_MARGIN` after `Alarm`) and is ignored by `E` in `Alarm` (no `Request`, no `Light(Green)`) | E2, P1, P6, P7 | `CarWaiting` ignored in `Alarm` |
 
-All 26 transitions are covered (T1–T11 of M1, T12–T26 of M2). A scenario that
-fails unexpectedly is reduced and added as a regression scenario.
+All 26 baseline transitions (T1–T26, with v1 `T8`–`T10` moved into M2 under
+Issue #1) and the Issue #1 deltas (`T3a`, `T3b`, `T7a`–`T7c`, `T8a`, `T8b`,
+`T12a`, `T12b`) are covered across S1–S14. Planned scenario inputs S12–S14
+live below in documentation until Issue #2 so `pytest` collection is not
+affected.
+
+#### Planned scenario inputs and scheduling descriptions (Issue #2)
+
+These blocks are self-contained inputs for the `derive-expected-log` oracle
+(together with `SPEC.md`, `TEST.md`, and `tracecheck/README.md`).
+
+- **S12 (`s12_grant_control.txt`):**
+  ```text
+  # S12: normal grant control and handover with queued request (J3, P1, P2, P3, P4; Issue #2)
+  car 1 at 0 from w
+  car 2 at 5000 from e
+  car 3 at 11500 from w
+  ```
+  *Timing anchors (log ms):* `car 1` arrives `0`, enters `2000`, exits `12500`
+  (`ORDER_MARGIN` = `500` ms after `car 3` arrives at `11500`). `car 2`
+  requests at `5000` (`Draining`), receives `Granted(E)` at `12500`, sends
+  `RequestGreen(E)`, and `LaneOut(Light(E, Green))` + `LaneOut(StartTimer(MaxGreen, 30000))`
+  occur at `12500` (`<= WAIT_LIMIT` = `70000` ms from `5000`, P3). `car 2`
+  enters `14500`, exits `25000`; `car 3` receives `Granted(W)` -> `Light(W, Green)`
+  at `25000` (`<= WAIT_LIMIT` = `70000` ms from `11500`, P3), enters `27000`,
+  exits `37500`.
+
+- **S13 (`s13_before_siren_attempt.txt`):**
+  ```text
+  # S13: before-siren activation attempt during atomic shutdown (E2, P1, P6, P7; Issue #2)
+  # Scheduling (Issue #2 causal barrier, no timing guess):
+  #   hold Out(W, RequestGreen) in transit until LaneOut(Alarm) is logged, then deliver to C.
+  car 1 at 0 from w
+  car 2 at 500 from e sneaks
+  ```
+  *Scheduling and timing anchors:* `car 1` arrives at `0` (`In(W, CarWaiting)`
+  -> `Out(W, Request)` -> `LaneOut(Granted(W))` -> `Out(W, RequestGreen)`).
+  The Issue #2 test harness holds `W`'s `RequestGreen` before `C`'s inbox
+  until `LaneOut(Alarm)` is logged (deterministic causal barrier, no sleep/timing
+  guess). At `500` ms (`>= ORDER_MARGIN` after `0`), `car 2` sneaks at `E`:
+  `hwE` sends `Entered(E)` directly to `C`, which logs `LaneIn(Entered(E))`,
+  `LaneOut(Violation(E))`, `LaneOut(ClearTimer(Cross))`, `LaneOut(StopTimer(MaxGreen))`,
+  `LaneOut(Light(W, Red))`, `LaneOut(Light(E, Red))`, `LaneOut(AllRed(W))`,
+  `LaneOut(AllRed(E))`, and `LaneOut(Alarm)` in one atomic transition (T26).
+  The barrier then releases `RequestGreen(W)` to `C`'s inbox, where `C` is
+  already in `Alarm` and ignores it (no `Light(W, Green)`).
+
+- **S14 (`s14_after_siren_attempt.txt`):**
+  ```text
+  # S14: after-siren activation attempt (E2, P1, P6, P7; Issue #2)
+  car 1 at 0 from w sneaks
+  car 2 at 5000 from e
+  ```
+  *Timing anchors (log ms):* `car 1` sneaks at `0` -> `LaneIn(Entered(W))` ->
+  `LaneOut(Violation(W))` -> atomic shutdown ending in `LaneOut(Alarm)` at
+  `0` ms; `W` and `E` enter `Alarm` via `AllRed`. `car 2` arrives at `5000` ms
+  (`>> ORDER_MARGIN` after `0`), producing `In(E, CarWaiting)`, which `E`
+  ignores in `Alarm` (no `Out(E, Request)`, no `Light(E, Green)`).
 
 - **S10** was added when deriving S4's expected log showed that S4 never
   reaches T2: its last west car arrives at 41000, before W asks again at 41500.
@@ -88,48 +153,62 @@ fails unexpectedly is reduced and added as a regression scenario.
 the scenario challenges the property and the test checks it on the log
 (P1, P2, P6 and P7 are also checked over every whole log).
 
-| Item | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 | S10 | S11 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| J1 | X | | | | X | | | | | | |
-| J2 | | X | | X | | | | | | X | |
-| J3 | | | X | X | X | | | | | X | |
-| A1 | | | | X | | | | X | | | |
-| A2 | | | | | X | | | | | | |
-| E1 | | | | | | X | | | | | X |
-| E2 | | | | | | | X | | X | | |
-| P1 | X | X | X | X | X | X | X | X | X | X | X |
-| P2 | X | X | X | X | X | | | X | | X | |
-| P3 | | | X | X | X | | | X | | X | |
-| P4 | | | | X | | | | X | | | |
-| P5 | | | | | | X | | | | | X |
-| P6 | | | | | | | X | | X | | |
-| P7 | | | | | | X | X | | X | | X |
-| T1 | X | X | X | X | X | X | X | X | | X | X |
-| T2 | | | | | | | | | | X | |
-| T3 | X | X | X | X | X | X | X | X | | X | X |
-| T4 | | X | | X | | | | | | | X |
-| T5 | | X | | X | | | | | | X | X |
-| T6 | X | X | X | X | X | X | X | X | | X | X |
-| T7 | | | | X | | | | X | | | |
-| T8 | | | | | | | | | X | | |
-| T9 | | | | | | | X | | | | |
-| T10 | X | X | X | X | X | | | X | | X | |
-| T11 | | | | | | X | X | | X | | X |
-| T12 | X | X | X | X | X | X | X | X | | X | X |
-| T13 | X | X | X | X | X | X | X | X | | X | X |
-| T14 | | | | X | | | | | | | |
-| T15 | | | | X | X | | | X | | | |
-| T16 | | | | X | | | | X | | | |
-| T17 | X | X | X | X | X | X | X | X | | X | X |
-| T18 | | | | | | | | X | | | |
-| T19 | | X | | X | | | | | | X | |
-| T20 | X | X | X | X | X | | | X | | X | |
-| T21 | | | X | X | | | X | | | X | |
-| T22 | X | X | X | X | X | | | | | X | |
-| T23 | | | X | X | X | | | X | | X | |
-| T24 | | | | X | | | | | | | |
-| T25 | | | | | | X | | | | | X |
-| T26 | | | | | | | X | | X | | |
+| Item | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 | S10 | S11 | S12 | S13 | S14 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| J1 | X | | | | X | | | | | | | | | |
+| J2 | | X | | X | | | | | | X | | | | |
+| J3 | | | X | X | X | | | | | X | | X | | |
+| A1 | | | | X | | | | X | | | | | | |
+| A2 | | | | | X | | | | | | | | | |
+| E1 | | | | | | X | | | | | X | | | |
+| E2 | | | | | | | X | | X | | | | X | X |
+| P1 | X | X | X | X | X | X | X | X | X | X | X | X | X | X |
+| P2 | X | X | X | X | X | | | X | | X | | X | | |
+| P3 | | | X | X | X | | | X | | X | | X | | |
+| P4 | | | | X | | | | X | | | | X | | |
+| P5 | | | | | | X | | | | | X | | | |
+| P6 | | | | | | | X | | X | | | | X | X |
+| P7 | | | | | | X | X | | X | | X | | X | X |
+| T1 | X | X | X | X | X | X | X | X | | X | X | X | X | |
+| T2 | | | | | | | | | | X | | | | |
+| T3 | X | X | X | X | X | X | X | X | | X | X | X | X | |
+| T3a | | | | | | | | | | | | | | |
+| T3b | X | X | X | X | X | X | X | X | | X | X | X | | |
+| T4 | | X | | X | | | | | | | X | | | |
+| T5 | | X | | X | | | | | | X | X | | | |
+| T6 | X | X | X | X | X | X | X | X | | X | X | X | | |
+| T7 | | | | X | | | | X | | | | | | |
+| T7a–c | | | | | | | | | | | | | | |
+| T8 (v1) | | | | | | | | | X | | | | | |
+| T8a | X | X | X | X | X | | | X | | X | | X | | |
+| T8b | | | | X | | | | X | | | | | | |
+| T9 (v1) | | | | | | | X | | | | | | | |
+| T10 (v1) | X | X | X | X | X | | | X | | X | | | | |
+| T11 | | | | | | X | X | | X | | X | | X | X |
+| T12 | X | X | X | X | X | X | X | X | | X | X | X | X | |
+| T12a | X | X | X | X | X | X | X | X | | X | X | X | | |
+| T12b | | | | | | | | | | | | | | |
+| T13 | X | X | X | X | X | X | X | X | | X | X | X | | |
+| T14 | | | | X | | | | | | | | | | |
+| T15 | | | | X | X | | | X | | | | | | |
+| T16 | | | | X | | | | X | | | | | | |
+| T17 | X | X | X | X | X | X | X | X | | X | X | X | | |
+| T18 | | | | | | | | X | | | | | | |
+| T19 | | X | | X | | | | | | X | | | | |
+| T20 | X | X | X | X | X | | | X | | X | | X | | |
+| T21 | | | X | X | | | X | | | X | | X | | |
+| T22 | X | X | X | X | X | | | | | X | | X | | |
+| T23 | | | X | X | X | | | X | | X | | X | | |
+| T24 | | | | X | | | | | | | | X | | |
+| T25 | | | | | | X | | | | | X | | | |
+| T26 | | | | | | | X | | X | | | | X | X |
+
+> Under the Issue #1 contract (implemented in Issue #2), v1 `T8` and `T9`
+> move to M2 `T26`, and v1 `T10` moves to M2 `T14`/`T19`/`T20`. `T3a`,
+> `T7a`–`T7c`, and `T12b` are defensive/race transitions (car arriving during
+> `Activating`/`Releasing`, or competing `Request` during `GrantPending`).
+> S12–S14 are planned for Issue #2; existing S1–S11 expected logs are not
+> modified here.
 
 > The rows for S4, S5 and S8 were worked out by hand from M1 and M2. The
 > `derive-expected-log` session must confirm them, citing the transition
@@ -165,10 +244,13 @@ the scenario challenges the property and the test checks it on the log
   7. runs `tracecheck/tracecheck.py --slack 1000` on the pair, and fails if
      its exit code is not 0;
   8. runs the whole-log checks for P1 (never both green), P2 (no
-     `Light(Green)` while the count of entries, `CarIn` or `Violation`, minus
-     `CarOut` is above 0), P6 (every `Violation` is followed by
-     `LaneOut(Alarm)`, with no `Light(Green)` in between) and P7 (no
-     `Light(Green)` after `LaneOut(Alarm)`).
+     `Light(Green)` / `LaneOut(Light(d, Green))` while the count of entries,
+     `CarIn`/`LaneIn(Entered)` or `Violation`, minus exits
+     `CarOut`/`LaneIn(Exited)` is above 0), P6 (every `Violation` is followed
+     by `LaneOut(Alarm)`, with no green in between) and P7 (no green after
+     `LaneOut(Alarm)`). (Issue #2 updates `log_checks.py` for
+     `LaneOut(Light(d, Green))`, `LaneIn(Entered(d))`, `LaneIn(Exited(d))`,
+     and `LaneOut(Violation(d))`.)
 - `REPEAT=n` runs every scenario n times. CI runs `REPEAT=10` for S5, as
   criterion 4 requires.
 - The comparison is never reimplemented in the tests: tracecheck is the only
@@ -182,16 +264,27 @@ the scenario challenges the property and the test checks it on the log
 it is part of the test.
 - **`EndHardware` (one thread per end).** Stands for the sensors and the light
   of one end, and for the line of cars at its stop line.
-  - On an arrival it sends `CarWaiting`, except for a `sneaks` car.
+  - On an arrival it sends `CarWaiting` to its `EndController`, except for a
+    `sneaks` car.
+  - Under the Issue #1 contract (Issue #2), `EndHardware` sends `Entered(d)`
+    and `Exited(d)` directly to `LaneCoordinator` over one FIFO link per end,
+    and receives `Light(Green)` / `Light(Red)` asynchronously from
+    `LaneCoordinator`.
   - While its light is green, the first car in line drives in `headway` ms
     after the later of two moments: the light turning green, and the car
     becoming first in line (its arrival if no car is ahead of it, otherwise
-    the moment the car ahead of it drives in). The hardware then sends `Entered` and hands the
-    car to the other end's hardware. If the light turns red before that
-    moment, the car stays at the stop line and waits for the next green.
+    the moment the car ahead of it drives in). The hardware then sends
+    `Entered` (directly to `LaneCoordinator` in Issue #2) and hands the car to
+    the other end's hardware. If the light turns red before that moment, the
+    car stays at the stop line and waits for the next green.
   - Every car that drives in, on green or not (`runs_red`, `sneaks`), is
     handed over the same way, and that end's hardware sends `Exited` `cross`
     ms later (unless the car is `stuck`).
+- **Deterministic causal scheduling (Issue #2).** For S13 (before-siren
+  activation attempt), the Issue #2 test harness provides a causal barrier
+  that holds `Out(W, RequestGreen)` in transit before `LaneCoordinator`'s
+  inbox until `LaneOut(Alarm)` has been logged, then delivers it—avoiding
+  any timing guess.
 - **Faults, per car.**
   - `stuck`: the car never leaves, so there is no `Exited`. Cars do not
     overtake (SPEC §2.4), so no car that entered behind it, in the same
