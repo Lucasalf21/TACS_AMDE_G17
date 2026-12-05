@@ -25,7 +25,7 @@ messages the system must log, written from the specification.
    - Expected logs are written from the specification, never from the
      program's output. When they differ, the specification decides whether
      the code or the specification is wrong.
-   - The safety properties P1, P2 and P7 are also checked over each whole
+   - The safety properties P1, P2, P6 and P7 are also checked over each whole
      log by a small function in the test, since a gap (`...`) in an expected
      log can hide a violation.
 3. **Design conformance.** Each decision function (M1 in
@@ -49,7 +49,7 @@ messages the system must log, written from the specification.
   detections in general, ghost exits, lost or duplicated messages, and faults
   in the lights or the siren are not (SPEC.md §2.4).
 - A message out of protocol inside a skipped part of an expected log (`...`)
-  goes unseen, unless it also breaks P1, P2 or P7.
+  goes unseen, unless it also breaks P1, P2, P6 or P7.
 - Timing is checked to within `SLACK` = 1 s of log time (section 3.4).
 
 ## 2. Test scenarios
@@ -68,7 +68,7 @@ transitions that no earlier scenario covers.
 | S5 | Race: both ends at the same moment (run 10 times) | `car 1 at 0 from w`, `car 2 at 0 from e` | either W or E is served first (D7), the other after the drain; never both green | A2, J1, J3, P1, P2, P3 | — |
 | S6 | Stuck car | `car 1 at 0 from w stuck`, `car 2 at 25000 from e` | alarm at exactly `CROSS_TIMEOUT` after car 1 entered (22000), both red; car 2 never gets green | E1, P1, P5 (both bounds), P7 | T11, T25 |
 | S7 | Red-light runner, after waiting | `car 1 at 0 from w`, `car 2 at 5000 from e runs_red 1000` | car 2 waits (E requesting), then enters on red at 6000: `Violation`, alarm, both red; nothing green afterwards | E2, P1, P6, P7 | T9, T26 |
-| S8 | Stalled car at the green end | `car 1 at 0 from w stall`, `car 2 at 5000 from e` | W green but car 1 never enters; W revoked at 35000 with the tunnel empty; E green at once; W green again after car 2 has left | A1, P1, P2, P3, P4 | T18 |
+| S8 | Stalled car at the green end | `car 1 at 0 from w stall`, `car 2 at 5000 from e` | W green but car 1 never enters; W revoked at 35000 with the tunnel empty; E green at once; W green again after car 2 has left | A1, P1, P2, P3, P4 (both bounds) | T18 |
 | S9 | Red-light runner missed by the waiting sensor | `car 1 at 0 from e sneaks` | car 1 enters at an idle red end: `Violation`, alarm, both red | E2, P1, P6, P7 | T8 |
 | S10 | Two cars wait at a red end while the lane drains | `car 1 at 0 from e`, `car 2 at 5000 from w`, `car 3 at 7000 from w` | W asks at 5000 and counts car 3 while still red; W green once car 1 has left (12500); both W cars cross under that green (entries at 14500, 16500), W releases after the second | J2, J3, P1, P2, P3 | T2 |
 | S11 | Stuck car with another car behind it (regression: alarm timers) | `car 1 at 0 from w stuck`, `car 2 at 1000 from w` | both cars enter (2000, 4000); car 1 never leaves, so car 2 cannot either; alarm at 22000; no further `Timeout(Cross)` for car 2 (its deadline is cleared) | E1, P1, P5 (both bounds), P7 | — |
@@ -86,7 +86,7 @@ fails unexpectedly is reduced and added as a regression scenario.
 
 *Draft.* An X means the scenario exercises the item. For properties, it means
 the scenario challenges the property and the test checks it on the log
-(P1, P2 and P7 are also checked over every whole log).
+(P1, P2, P6 and P7 are also checked over every whole log).
 
 | Item | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 | S10 | S11 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -165,7 +165,9 @@ the scenario challenges the property and the test checks it on the log
   7. runs `tracecheck/tracecheck.py --slack 1000` on the pair, and fails if
      its exit code is not 0;
   8. runs the whole-log checks for P1 (never both green), P2 (no
-     `Light(Green)` while the `CarIn`/`CarOut` count is above 0) and P7 (no
+     `Light(Green)` while the count of entries, `CarIn` or `Violation`, minus
+     `CarOut` is above 0), P6 (every `Violation` is followed by
+     `LaneOut(Alarm)`, with no `Light(Green)` in between) and P7 (no
      `Light(Green)` after `LaneOut(Alarm)`).
 - `REPEAT=n` runs every scenario n times. CI runs `REPEAT=10` for S5, as
   criterion 4 requires.
@@ -185,16 +187,21 @@ it is part of the test.
     after the later of two moments: the light turning green, and the car
     becoming first in line (its arrival if no car is ahead of it, otherwise
     the moment the car ahead of it drives in). The hardware then sends `Entered` and hands the
-    car to the other end's hardware.
-  - That end's hardware sends `Exited` `cross` ms later.
+    car to the other end's hardware. If the light turns red before that
+    moment, the car stays at the stop line and waits for the next green.
+  - Every car that drives in, on green or not (`runs_red`, `sneaks`), is
+    handed over the same way, and that end's hardware sends `Exited` `cross`
+    ms later (unless the car is `stuck`).
 - **Faults, per car.**
   - `stuck`: the car never leaves, so there is no `Exited`. Cars do not
     overtake (SPEC §2.4), so no car that entered behind it, in the same
     direction, leaves either.
   - `stall`: the car never drives in, and blocks the line.
-  - `runs_red <ms>`: the car drives in `<ms>` after arriving, whatever the light.
+  - `runs_red <ms>`: the car drives in `<ms>` after arriving, whatever the
+    light. It does not overtake: if a car is still ahead of it then, it
+    drives in as soon as it is first in line.
   - `sneaks`: no `CarWaiting` is sent, and the car drives in at once,
-    whatever the light.
+    whatever the light, past any line at the stop line.
 - **Siren.** A fake that only records `Alarm`.
 - **The test driver.** It plays the arrivals on the test's own thread, at
   their scenario times divided by the speed factor. The run ends when the log
@@ -210,7 +217,7 @@ it is part of the test.
 starts with a comment giving the id and what it checks.
 
 ```text
-# S7: red-light runner after waiting (E2, P6, P7)
+# S7: red-light runner, after waiting (E2, P1, P6, P7; adds T9, T26)
 cross = 10500                    # optional: fake crossing time, ms (default 10500)
 headway = 2000                   # optional: time to drive in from the head of the line (default 2000)
 car 1 at 0 from w                # arrives at the west stop line at 0 ms

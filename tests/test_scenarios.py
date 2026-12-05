@@ -7,7 +7,7 @@ scenario n times.
 """
 
 # Verifies: each scenario's ids, given in the first line of its file (S1: J1, P1, P2);
-# P1, P2, P7 over every whole log
+# P1, P2, P6, P7 over every whole log
 
 import os
 import subprocess

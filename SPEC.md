@@ -96,11 +96,11 @@ named values. A property holds under the assumptions stated with it and in
 | # | Kind | Property | Hazard if violated |
 |---|---|---|---|
 | P1 | safety | *draft* The two lights are never `Green` at the same time. | head-on collision in the tunnel (severe) |
-| P2 | safety | *draft* An end turns `Green` only when the tunnel is empty: every car that entered (`CarIn`) has been seen leaving (`CarOut`). | a car meets cars still inside, possibly oncoming (severe) |
+| P2 | safety | *draft* An end turns `Green` only when the tunnel is empty: every car reported entering (`CarIn`, or `Violation` for a car that entered on red) has been seen leaving (`CarOut`). | a car meets cars still inside, possibly oncoming (severe) |
 | P3 | bounded response | *draft* An end that requests the lane turns `Green` within `WAIT_LIMIT` = 70 s of its `Request`, unless an alarm comes first. Assumes every car leaves within `CROSS_TIMEOUT` of entering (otherwise E1 applies). | drivers wait for ever at a red light (medium) |
 | P4 | timing | *draft* A `Green` end turns `Red` within `MAX_GREEN` = 30 s of the later of two events: the other end's `Request`, and its own `Light(Green)`. While cars keep waiting at the green end, it does not turn red before `MAX_GREEN`. Unless an alarm comes first. | the other end is starved (P3); a premature switch cuts a platoon short (low) |
 | P5 | robustness | *draft* If a car has not been seen leaving `CROSS_TIMEOUT` = 20 s after it entered, the alarm sounds at that moment, and only then (E1). Assumes cars leave in the order they entered (no overtaking) and a working car crosses in about `CROSS`. | a stuck car blocks the tunnel with no warning, or false alarms stop traffic for nothing (medium) |
-| P6 | robustness | *draft* A car entering at a `Red` end is reported as a `Violation` and the alarm sounds, with no light turning green in between (E2). Assumes the entry sensor detects every car. | a red-light runner goes unnoticed and may meet oncoming traffic (high) |
+| P6 | safety | *draft* A car entering at a `Red` end is reported as a `Violation`, and the alarm follows it, with no light turning green in between (E2). No time bound: it is an order of events, checked on the log. Assumes the entry sensor detects every car. | a red-light runner goes unnoticed and may meet oncoming traffic (high) |
 | P7 | safety | *draft* After the alarm has sounded, no light turns `Green` (until restart). | traffic resumes past a stuck car or a violation (severe) |
 
 **Derivation of `WAIT_LIMIT` (P3).** P3 is measured from an end's `Request`
@@ -119,12 +119,12 @@ tolerance (TEST.md 3.4).
 
 **Kinds.** All seven are temporal properties: statements about the valid
 traces of events over time, checkable on the event log.
-- **Safety properties (nothing bad ever happens):** P1, P2 and P7. They are
-  checked over each whole log, since a gap (`...`) in an expected log can hide
+- **Safety properties (nothing bad ever happens):** P1, P2, P6 and P7. They
+  are checked over each whole log, since a gap (`...`) in an expected log can hide
   a violation (TEST.md, criterion 2). The protocol of §3.1 is what makes them
   hold.
 - **Real-time properties (something good happens within a time limit, that
-  is, bounded liveness):** P3 to P6. P4 and P5 also have a lower bound ("not
+  is, bounded liveness):** P3 to P5. P4 and P5 also have a lower bound ("not
   before", "only then"), which is a safety property in its own right.
 
 ### 2.3 Main journey, as the user sees it
@@ -168,7 +168,9 @@ it. A driver who finds the light green drives in without stopping (J2).*
 - A car at the head of the line at a green light normally drives in within a
   few seconds. A car that stalls there and never drives in is considered: the
   other end still gets the lane within `WAIT_LIMIT`, through `MAX_GREEN`
-  (P3, P4).
+  (P3, P4). While nobody waits at the other end, the stalled end keeps the
+  lane and stays green, for as long as the car stays there (D3): nobody is
+  kept waiting by it.
 - The lights and the siren do what they are told. Sensor events from one end
   reach that end in the order they happened.
 - Messages from one component to another arrive in the order they were sent
@@ -441,9 +443,9 @@ Notes:
 - In `Held` the queue holds at most the other end. In `Draining` it can hold
   both ends: the end that was revoked asks again behind the one that waited
   (T7, T21). That is why T24 starts `MAX_GREEN` for the end left in the queue.
-- In T18, `n = 0` at a release happens only after a `Revoke`, when no car
-  entered during the green. After T6, the car that just entered is still
-  inside.
+- In T18, `n = 0` at a release happens only after a `Revoke`, when every car
+  that entered during the green has already left (or none entered, as with a
+  stalled car, S8). After T6, the car that just entered is still inside.
 - T25 and T26 stop every timer, so that none runs in `Alarm` (D10). The
   deadline that fired in T25 is only the oldest one: with more than one car
   inside, the others are still pending, so `ClearTimer(Cross)` removes them
@@ -478,7 +480,7 @@ in `tests/`.
 | `hardware.py` | `EndHardware`: fake sensors, light and line of cars of one end (TEST.md 3.2) | — |
 | `system.py` | `start(times, config, context)`: creates every inbox and thread; `System.stop()` joins them | Figure 3 |
 | `tests/scenario_runner.py` | parses a scenario, plays the arrivals, returns the log converted to real time | TEST.md 3.1 |
-| `tests/log_checks.py` | whole-log checks of P1, P2, P7 | P1, P2, P7 |
+| `tests/log_checks.py` | whole-log checks of P1, P2, P6, P7 | P1, P2, P6, P7 |
 | `tests/test_scenarios.py` | runs every scenario, then tracecheck and the whole-log checks | TEST.md 3.1 |
 
 ```mermaid
