@@ -1,0 +1,2 @@
+# S9: a red-light runner the waiting sensor misses (E2, P1, P6, P7; adds T8)
+car 1 at 0 from e sneaks

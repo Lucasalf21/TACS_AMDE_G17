@@ -1,0 +1,35 @@
+# S9: a red-light runner the waiting sensor misses (E2, P1, P6, P7; adds T8)
+# Derived from SPEC.md (Table 4, M1 T8 and T11, M2 T26, P6, P7, D5, D9, D10,
+# D12) and TEST.md 3.2 (sneaks: no CarWaiting, drives in at once; cross = 10500)
+# and 3.3.
+# P6: the entry on red is reported as Violation and the alarm follows, with
+#     no Light(Green) in between (the log has no Light(Green) at all). P6 sets
+#     no named time, so there is no time bound.
+# P7: the log ends WITHOUT "...", so nothing may follow the last line: no
+#     Light(Green), and no Request/Granted, after LaneOut(Alarm).
+# The two ends handle AllRed on their own threads at the same moment (~0 ms),
+# so their Light(Red) lines may come in either order: two alternatives,
+# written as whole logs, identical except for those two lines.
+# The car is not stuck, so it leaves at W cross = 10500 ms after it entered
+# (TEST.md 3.2); W is in Alarm by then, so the Exited is logged and ignored.
+In(E, Entered)                          # car 1 sneaks in at the east end, 0 ms, no CarWaiting before it
+Out(E, Violation)                       # T8 (E: Idle -> Idle, entered on red)
+LaneOut(ClearTimer(Cross))              # T26 (C: Operating(Free) -> Alarm)
+LaneOut(StopTimer(MaxGreen))            # T26
+LaneOut(AllRed(W))                      # T26
+LaneOut(AllRed(E))                      # T26
+LaneOut(Alarm)                          # T26 (siren on)
+Out(W, Light(Red))                      # T11 (W: Idle -> Alarm), ~0 ms
+Out(E, Light(Red))                      # T11 (E: Idle -> Alarm), ~0 ms
+In(W, Exited)                           # car 1 leaves at the west end, 10500 ms: W in Alarm, ignored (D5, D10), no CarOut
+or
+In(E, Entered)                          # car 1 sneaks in at the east end, 0 ms, no CarWaiting before it
+Out(E, Violation)                       # T8 (E: Idle -> Idle, entered on red)
+LaneOut(ClearTimer(Cross))              # T26 (C: Operating(Free) -> Alarm)
+LaneOut(StopTimer(MaxGreen))            # T26
+LaneOut(AllRed(W))                      # T26
+LaneOut(AllRed(E))                      # T26
+LaneOut(Alarm)                          # T26 (siren on)
+Out(E, Light(Red))                      # T11 (E: Idle -> Alarm), ~0 ms
+Out(W, Light(Red))                      # T11 (W: Idle -> Alarm), ~0 ms
+In(W, Exited)                           # car 1 leaves at the west end, 10500 ms: W in Alarm, ignored (D5, D10), no CarOut

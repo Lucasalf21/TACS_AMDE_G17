@@ -32,6 +32,22 @@ class Fault(Enum):
 
     STUCK = auto()
     """The car never leaves the tunnel: no `Exited` (E1)."""
+    STALL = auto()
+    """The car never drives in, and blocks the line behind it (A1, P4)."""
+    SNEAKS = auto()
+    """No `CarWaiting`: the car drives in at once, whatever the light (E2, T8)."""
+
+
+@dataclass(frozen=True)
+class RunsRed:
+    """The car drives in `after_ms` (real time) after arriving, whatever the
+    light (E2, T9). It does not overtake: if a car is still ahead of it then,
+    it drives in as soon as it is first in line."""
+
+    after_ms: float
+
+
+type CarFault = Fault | RunsRed
 
 
 @dataclass(frozen=True)
@@ -39,7 +55,15 @@ class Arrive:
     """Test driver -> hardware: a car reaches this end's stop line."""
 
     car: int
-    fault: Fault | None = None
+    fault: CarFault | None = None
+
+
+@dataclass(frozen=True)
+class _Waiting:
+    """A car in the line at the stop line, and when it arrived (s)."""
+
+    car: Arrive
+    arrived_at: float
 
 
 @dataclass(frozen=True)
@@ -73,7 +97,7 @@ class EndHardware:
         self._other: queue.Queue[HardwareInput] | None = None
         self._light = Color.RED
         self._green_at = 0.0
-        self._line: deque[Arrive] = deque()
+        self._line: deque[_Waiting] = deque()
         self._head_at = 0.0  # when the current first car in line became first
         self._exits: deque[tuple[float, int]] = deque()  # (exit time, car), in order
 
@@ -88,10 +112,13 @@ class EndHardware:
             match message:
                 case None:
                     pass  # no message: only the time moved on
+                case Arrive(fault=Fault.SNEAKS):
+                    # Missed by the waiting sensor; it drives past the line at once.
+                    self._drive_in(message, self._context.now())
                 case Arrive():
                     if not self._line:
                         self._head_at = self._context.now()
-                    self._line.append(message)
+                    self._line.append(_Waiting(message, self._context.now()))
                     send(self._controller, Sensor.CAR_WAITING)
                 case Light(color=color):
                     self._light = color
@@ -107,10 +134,23 @@ class EndHardware:
             self._play_cars()
 
     def _entry_time(self) -> float | None:
-        """When the first car in line drives in, if the light is green."""
-        if self._light is not Color.GREEN or not self._line:
+        """When the first car in line drives in: on green, `headway` after it is
+        both first and facing green; a red-light runner, whatever the light;
+        a stalled car, never."""
+        if not self._line:
             return None
-        return max(self._green_at, self._head_at) + self._config.headway_ms / 1000
+        head = self._line[0]
+        match head.car.fault:
+            case Fault.STALL:
+                return None
+            case RunsRed(after_ms=after_ms):
+                return max(self._head_at, head.arrived_at + after_ms / 1000)
+            case Fault.STUCK | Fault.SNEAKS | None:
+                if self._light is not Color.GREEN:
+                    return None
+                return max(self._green_at, self._head_at) + self._config.headway_ms / 1000
+            case _:
+                assert_never(head.car.fault)
 
     def _next_event(self) -> float:
         times = [self._context.now() + POLL]
@@ -127,15 +167,19 @@ class EndHardware:
             # Times count from when the entry was due, not from when this thread
             # woke up: otherwise each car's small delay adds to the next one's,
             # and a long platoon drifts (S4: about 1 s of log time after 20 cars).
-            car = self._line.popleft()
+            car = self._line.popleft().car
             self._head_at = entry
-            send(self._controller, Sensor.ENTERED)
-            if self._other is None:
-                raise RuntimeError("hardware not connected to the other end")
-            send(self._other, Handover(car.car, entry, stuck=car.fault is Fault.STUCK))
+            self._drive_in(car, entry)
         while self._exits and now >= self._exits[0][0]:
             self._exits.popleft()
             send(self._controller, Sensor.EXITED)
+
+    def _drive_in(self, car: Arrive, entered_at: float) -> None:
+        """The car passes the entry sensor and is handed to the other end's exit."""
+        send(self._controller, Sensor.ENTERED)
+        if self._other is None:
+            raise RuntimeError("hardware not connected to the other end")
+        send(self._other, Handover(car.car, entered_at, stuck=car.fault is Fault.STUCK))
 
 
 class Siren:

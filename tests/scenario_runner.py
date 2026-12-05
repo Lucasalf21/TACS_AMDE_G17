@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from tunnel.hardware import Fault, HardwareConfig
+from tunnel.hardware import CarFault, Fault, HardwareConfig, RunsRed
 from tunnel.inbox import POLL
 from tunnel.messages import End
 from tunnel.run_context import RunContext
@@ -34,7 +34,8 @@ class Arrival:
     car: int
     at_ms: int
     end: End
-    fault: Fault | None = None
+    fault: CarFault | None = None
+    """`RunsRed` in log time (ms); `run` scales it."""
 
 
 @dataclass(frozen=True)
@@ -46,10 +47,13 @@ class Scenario:
 
 
 _SETTING = re.compile(r"(cross|headway)\s*=\s*(\d+)")
-_CAR = re.compile(r"car\s+(\d+)\s+at\s+(\d+)\s+from\s+([we])(?:\s+(stuck))?")
+_CAR = re.compile(
+    r"car\s+(\d+)\s+at\s+(\d+)\s+from\s+([we])"
+    r"(?:\s+(stuck|stall|sneaks|runs_red\s+(\d+)))?"
+)
 _CARS = re.compile(r"cars\s+(\d+)-(\d+)\s+at\s+(\d+)\s+every\s+(\d+)\s+from\s+([we])")
 _ENDS = {"w": End.W, "e": End.E}
-_FAULTS = {"stuck": Fault.STUCK}
+_FAULTS = {"stuck": Fault.STUCK, "stall": Fault.STALL, "sneaks": Fault.SNEAKS}
 
 
 def parse(path: Path) -> Scenario:
@@ -63,7 +67,7 @@ def parse(path: Path) -> Scenario:
         if m := _SETTING.fullmatch(line):
             settings[m.group(1)] = int(m.group(2))
         elif m := _CAR.fullmatch(line):
-            fault = _FAULTS[m.group(4)] if m.group(4) else None
+            fault = _fault(m.group(4), m.group(5))
             arrivals.append(Arrival(int(m.group(1)), int(m.group(2)), _ENDS[m.group(3)], fault))
         elif m := _CARS.fullmatch(line):
             first, last, at_ms, every_ms = (int(m.group(i)) for i in range(1, 5))
@@ -75,6 +79,24 @@ def parse(path: Path) -> Scenario:
             raise ValueError(f"{path}, line {number}: cannot parse {line!r}")
     arrivals.sort(key=lambda arrival: arrival.at_ms)
     return Scenario(path.stem, settings["cross"], settings["headway"], tuple(arrivals))
+
+
+def _fault(word: str | None, runs_red_ms: str | None) -> CarFault | None:
+    """`stuck`, `stall`, `sneaks` or `runs_red <ms>` (TEST.md 3.3)."""
+    if word is None:
+        return None
+    if runs_red_ms is not None:
+        return RunsRed(int(runs_red_ms))
+    return _FAULTS[word]
+
+
+def _scaled(fault: CarFault | None, speed: int) -> CarFault | None:
+    """A red-light runner's delay runs SPEED times faster, like every other time."""
+    match fault:
+        case RunsRed(after_ms=after_ms):
+            return RunsRed(after_ms / speed)
+        case _:
+            return fault
 
 
 @dataclass(frozen=True)
@@ -94,7 +116,7 @@ def run(scenario: Scenario, speed: int = SPEED) -> list[LogLine]:
             delay = arrival.at_ms / 1000 / speed - context.now()
             if delay > 0 and context.stop.wait(delay):
                 break  # a thread failed: stop playing
-            system.arrive(arrival.end, arrival.car, arrival.fault)
+            system.arrive(arrival.end, arrival.car, _scaled(arrival.fault, speed))
         _wait_until_quiet(context, QUIET_MS / 1000 / speed)
     finally:
         system.stop()

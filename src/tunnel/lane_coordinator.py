@@ -52,7 +52,7 @@ class LaneState:
 type Step = tuple[LaneState, list[LaneAction]]
 
 
-def step(state: LaneState, message: LaneInput, times: Times) -> Step:  # noqa: PLR0911
+def step(state: LaneState, message: LaneInput, times: Times) -> Step:  # noqa: PLR0911, PLR0912
     """M2's decision function: no I/O, threads, clock or logging (D4).
     `times` is constant for a run; it gives the durations of StartTimer.
     One `case` and one `return` per transition, so it reads against Figure 6."""
@@ -84,6 +84,12 @@ def step(state: LaneState, message: LaneInput, times: Times) -> Step:  # noqa: P
             # Implements: T17
             drained = replace(state, phase=LanePhase.DRAINING, holder=None)
             return drained, [StopTimer(Timer.MAX_GREEN)]
+        case LanePhase.HELD, FromEnd(end=d, report=EndReport.RELEASED) if (
+            d == state.holder and state.n == 0
+        ):
+            # Implements: T18 (released after a Revoke with no car inside: the choice `empty`)
+            empty, actions = _empty(replace(state, holder=None), times)
+            return empty, [StopTimer(Timer.MAX_GREEN), *actions]
         case LanePhase.DRAINING, FromEnd(end=d, report=EndReport.REQUEST) if d not in state.queue:
             # Implements: T21, D7
             return replace(state, queue=(*state.queue, d)), []
@@ -97,17 +103,27 @@ def step(state: LaneState, message: LaneInput, times: Times) -> Step:  # noqa: P
         case LanePhase.FREE | LanePhase.HELD | LanePhase.DRAINING, Timeout(timer=Timer.CROSS):
             # Implements: T25, P5, D10 (every timer stops: the deadline that fired was
             # only the oldest, so ClearTimer(Cross) removes the other cars' ones, S11)
-            return LaneState(LanePhase.ALARM, state.holder, state.n, state.queue), [
-                ClearTimer(Timer.CROSS),
-                StopTimer(Timer.MAX_GREEN),
-                ToEnd(End.W, LaneCommand.ALL_RED),
-                ToEnd(End.E, LaneCommand.ALL_RED),
-                SirenCommand.ALARM,
-            ]
+            return LaneState(LanePhase.ALARM, state.holder, state.n, state.queue), _alarm()
+        case LanePhase.FREE | LanePhase.HELD | LanePhase.DRAINING, FromEnd(
+            report=EndReport.VIOLATION
+        ):
+            # Implements: T26, P6, P7, D10, D12 (the same outputs as T25: every timer stops)
+            return LaneState(LanePhase.ALARM, state.holder, state.n, state.queue), _alarm()
         case _:
             # Ignored (D5): no output, no change of state.
-            # T18 and T26 are added test-first (TEST.md 2: S7, S8).
             return state, []
+
+
+def _alarm() -> list[LaneAction]:
+    """The outputs of T25 and T26 (Figure 6), in order: stop every timer, both
+    ends red, siren on (D10)."""
+    return [
+        ClearTimer(Timer.CROSS),
+        StopTimer(Timer.MAX_GREEN),
+        ToEnd(End.W, LaneCommand.ALL_RED),
+        ToEnd(End.E, LaneCommand.ALL_RED),
+        SirenCommand.ALARM,
+    ]
 
 
 def _empty(state: LaneState, times: Times) -> Step:

@@ -1,0 +1,3 @@
+# S7: red-light runner, after waiting (E2, P1, P6, P7; adds T9, T26)
+car 1 at 0 from w
+car 2 at 5000 from e runs_red 1000

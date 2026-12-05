@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from tunnel.end_controller import EndController
-from tunnel.hardware import Arrive, EndHardware, Fault, HardwareConfig, HardwareInput, Siren
+from tunnel.hardware import Arrive, CarFault, EndHardware, HardwareConfig, HardwareInput, Siren
 from tunnel.inbox import new_inbox, send
 from tunnel.lane_coordinator import LaneCoordinator
 from tunnel.messages import End, EndInput, FromEnd, SirenCommand
@@ -28,7 +28,7 @@ class System:
     hardware: dict[End, "queue.Queue[HardwareInput]"]
     threads: list[threading.Thread]
 
-    def arrive(self, end: End, car: int, fault: Fault | None = None) -> None:
+    def arrive(self, end: End, car: int, fault: CarFault | None = None) -> None:
         """A car reaches the stop line at `end` (the environment's only input)."""
         send(self.hardware[end], Arrive(car, fault))
 
