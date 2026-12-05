@@ -78,13 +78,15 @@ transitions that no earlier scenario covers.
 | S9 | Red-light runner missed by the waiting sensor | `car 1 at 0 from e sneaks` | car 1 enters at an idle red end: `Violation`, alarm, both red | E2, P1, P6, P7 | T8 |
 | S10 | Two cars wait at a red end while the lane drains | `car 1 at 0 from e`, `car 2 at 5000 from w`, `car 3 at 7000 from w` | W asks at 5000 and counts car 3 while still red; W green once car 1 has left (12500); both W cars cross under that green (entries at 14500, 16500), W releases after the second | J2, J3, P1, P2, P3 | T2 |
 | S11 | Stuck car with another car behind it (regression: alarm timers) | `car 1 at 0 from w stuck`, `car 2 at 1000 from w` | both cars enter (2000, 4000); car 1 never leaves, so car 2 cannot either; alarm at 22000; no further `Timeout(Cross)` for car 2 (its deadline is cleared) | E1, P1, P5 (both bounds), P7 | — |
-| S12 | *Planned (Issue #2):* Normal grant control and handover with queued request | `car 1 at 0 from w`, `car 2 at 5000 from e`, `car 3 at 11500 from w` | W granted, sends `RequestGreen`, M2 commits `Light(W, Green)`; E and W queue while draining (`11500` ≥ `ORDER_MARGIN` before `12500` exit); on `12500` exit, E gets `Granted(E)`, sends `RequestGreen(E)`, M2 commits `Light(E, Green)` and starts `MAX_GREEN` only then; E applies `Red` before releasing `holder`, then W gets green after E drains (`25000`) | J3, P1, P2, P3, P4 | T3b, T8a, T12a, T12b (Issue #1 deltas) |
-| S13 | *Planned (Issue #2):* Before-siren activation attempt (deterministic causal hold) | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (with causal hold on `W`'s `RequestGreen` until `Alarm` latches) | `W` receives `Granted(W)` and sends `RequestGreen(W)` before `Alarm`; causal barrier holds `RequestGreen(W)` in transit until M2 processes `Entered(E)` (`Violation(E)` -> atomic `Alarm`); `RequestGreen(W)` then arrives in `Alarm` and is ignored (cannot take effect); `AllRed` moves `W`, `E` to `Alarm` | E2, P1, P6, P7 | `RequestGreen` ignored in `Alarm` |
-| S14 | *Planned (Issue #2):* After-siren activation attempt | `car 1 at 0 from w sneaks`, `car 2 at 5000 from e` | `car 1` triggers `Violation(W)` and atomic `Alarm` at `0` ms; `W`, `E` enter `Alarm`; `car 2` arrives at `5000` ms (`>> ORDER_MARGIN` after `Alarm`) and is ignored by `E` in `Alarm` (no `Request`, no `Light(Green)`) | E2, P1, P6, P7 | `CarWaiting` ignored in `Alarm` |
+| S12 | *Planned (Issue #2):* Normal grant control and handover with queued request | `car 1 at 0 from w`, `car 2 at 5000 from e`, `car 3 at 11500 from w` | W granted, sends `RequestGreen`, M2 commits `Light(W, Green)`; E and W queue while draining (`11500` ≥ `ORDER_MARGIN` before `12500` exit); on `12500` exit, E gets `Granted(E)`, sends `RequestGreen(E)`, M2 commits `Light(E, Green)` and starts `MAX_GREEN` only then; E applies `Red` before releasing `holder`, then W gets green after E drains (`25000`) | J3, P1, P2, P3, P4 | T3b, T8a, T12a (Issue #1 deltas) |
+| S13 | *Planned (Issue #2):* Before-siren activation attempt during atomic shutdown | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (causal gates: `grant_ready`, `shutdown_starting`, `enqueue_confirmed`) | `W` receives `Granted(W)` (`grant_ready`); `car 2` sneaks at `E` -> M2 enters atomic `T26` shutdown (`shutdown_starting`, before `LaneOut(Alarm)`); `W` sends `Out(W, RequestGreen)` and its enqueue in `C`'s inbox is confirmed (`enqueue_confirmed`) before `LaneOut(Alarm)` is emitted; after `T26` completes, `C` dequeues `RequestGreen(W)` in `Alarm` (`LaneIn(RequestGreen(W))`) and ignores it | E2, P1, P6, P7 | `RequestGreen` queued before siren, ignored in `Alarm` |
+| S14 | *Planned (Issue #2):* After-siren activation attempt with outstanding `Granted(W)` | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (causal gates: `grant_ready`, `alarm_emitted`, `enqueue_confirmed`) | Same W waiter / E runner setup: `W` retains outstanding `Granted(W)` (`grant_ready`) while `E` reports red-light entry -> M2 emits `LaneOut(Alarm)` (`alarm_emitted`); only then does `W` emit `Out(W, RequestGreen)` (before processing `AllRed(W)`), and `C` dequeues `RequestGreen(W)` in `Alarm` (`LaneIn(RequestGreen(W))`) and ignores it | E2, P1, P6, P7 | `RequestGreen` emitted after siren, ignored in `Alarm` |
 
-All 26 baseline transitions (T1–T26, with v1 `T8`–`T10` moved into M2 under
-Issue #1) and the Issue #1 deltas (`T3a`, `T3b`, `T7a`–`T7c`, `T8a`, `T8b`,
-`T12a`, `T12b`) are covered across S1–S14. Planned scenario inputs S12–S14
+Across S1–S14, all 26 baseline transitions (T1–T26, with v1 `T8`–`T10` moved
+into M2 under Issue #1) and Issue #1 deltas `T3b`, `T8a`, `T8b`, and `T12a`
+are covered. The defensive race-handling transitions `T3a`, `T7a`–`T7c`, and
+`T12b` remain **untested** by the deterministic scenario suite (no X in the
+matrix; covered by unit tests in Issue #2). Planned scenario inputs S12–S14
 live below in documentation until Issue #2 so `pytest` collection is not
 affected.
 
@@ -103,43 +105,53 @@ These blocks are self-contained inputs for the `derive-expected-log` oracle
   *Timing anchors (log ms):* `car 1` arrives `0`, enters `2000`, exits `12500`
   (`ORDER_MARGIN` = `500` ms after `car 3` arrives at `11500`). `car 2`
   requests at `5000` (`Draining`), receives `Granted(E)` at `12500`, sends
-  `RequestGreen(E)`, and `LaneOut(Light(E, Green))` + `LaneOut(StartTimer(MaxGreen, 30000))`
-  occur at `12500` (`<= WAIT_LIMIT` = `70000` ms from `5000`, P3). `car 2`
-  enters `14500`, exits `25000`; `car 3` receives `Granted(W)` -> `Light(W, Green)`
-  at `25000` (`<= WAIT_LIMIT` = `70000` ms from `11500`, P3), enters `27000`,
-  exits `37500`.
+  `RequestGreen(E)`, and `LaneIn(RequestGreen(E))` -> `LaneOut(Light(E, Green))`
+  + `LaneOut(StartTimer(MaxGreen, 30000))` occur at `12500` (`<= WAIT_LIMIT`
+  = `70000` ms from `5000`, P3). `car 2` enters `14500`, exits `25000`;
+  `car 3` receives `Granted(W)` -> `Light(W, Green)` at `25000` (`<= WAIT_LIMIT`
+  = `70000` ms from `11500`, P3), enters `27000`, exits `37500`.
 
 - **S13 (`s13_before_siren_attempt.txt`):**
   ```text
   # S13: before-siren activation attempt during atomic shutdown (E2, P1, P6, P7; Issue #2)
-  # Scheduling (Issue #2 causal barrier, no timing guess):
-  #   hold Out(W, RequestGreen) in transit until LaneOut(Alarm) is logged, then deliver to C.
+  # Causal gates (Issue #2 test harness, no assumed wall times):
+  #   1. grant_ready: hold W after receiving Granted(W) before sending RequestGreen(W).
+  #   2. shutdown_starting: triggered when C dequeues Entered(E) in T26, before LaneOut(Alarm) is committed/dispatched.
+  #   3. enqueue_confirmed: release W to send Out(W, RequestGreen) and wait until RequestGreen(W) is enqueued in C's inbox before C emits LaneOut(Alarm).
   car 1 at 0 from w
   car 2 at 500 from e sneaks
   ```
-  *Scheduling and timing anchors:* `car 1` arrives at `0` (`In(W, CarWaiting)`
-  -> `Out(W, Request)` -> `LaneOut(Granted(W))` -> `Out(W, RequestGreen)`).
-  The Issue #2 test harness holds `W`'s `RequestGreen` before `C`'s inbox
-  until `LaneOut(Alarm)` is logged (deterministic causal barrier, no sleep/timing
-  guess). At `500` ms (`>= ORDER_MARGIN` after `0`), `car 2` sneaks at `E`:
-  `hwE` sends `Entered(E)` directly to `C`, which logs `LaneIn(Entered(E))`,
-  `LaneOut(Violation(E))`, `LaneOut(ClearTimer(Cross))`, `LaneOut(StopTimer(MaxGreen))`,
-  `LaneOut(Light(W, Red))`, `LaneOut(Light(E, Red))`, `LaneOut(AllRed(W))`,
-  `LaneOut(AllRed(E))`, and `LaneOut(Alarm)` in one atomic transition (T26).
-  The barrier then releases `RequestGreen(W)` to `C`'s inbox, where `C` is
-  already in `Alarm` and ignores it (no `Light(W, Green)`).
+  *Scheduling and proof of receipt:* `car 1` arrives at `0` (`In(W, CarWaiting)`
+  -> `Out(W, Request)` -> `LaneOut(Granted(W))`), and `W` pauses at
+  `grant_ready`. At `500` ms (`>= ORDER_MARGIN`), `car 2` sneaks at `E`:
+  `hwE` sends `Entered(E)` directly to `C`. `C` dequeues `Entered(E)` in
+  `Held.GrantPending`, enters `T26` (`shutdown_starting`), logs
+  `LaneIn(Entered(E))` and `LaneOut(Violation(E))` .. `LaneOut(AllRed(E))`,
+  and pauses before committing/dispatching `LaneOut(Alarm)`. The gate releases
+  `W` (`Out(W, RequestGreen)`) and confirms `RequestGreen(W)` is enqueued in
+  `C`'s inbox (`enqueue_confirmed`). `C` then commits and dispatches
+  `LaneOut(Alarm)`. Afterward, `C` dequeues `RequestGreen(W)` in `Alarm`,
+  logs `LaneIn(RequestGreen(W))` (proving M2 receipt; sender `Out` alone is
+  insufficient), and ignores it (no `LaneOut(Light(W, Green))`).
 
 - **S14 (`s14_after_siren_attempt.txt`):**
   ```text
-  # S14: after-siren activation attempt (E2, P1, P6, P7; Issue #2)
-  car 1 at 0 from w sneaks
-  car 2 at 5000 from e
+  # S14: after-siren activation attempt with outstanding Granted(W) (E2, P1, P6, P7; Issue #2)
+  # Causal gates (Issue #2 test harness, no assumed wall times):
+  #   1. grant_ready: hold W after receiving Granted(W) before sending RequestGreen(W) (and hold W from processing AllRed(W) until RequestGreen(W) is sent).
+  #   2. alarm_emitted: triggered after C commits and dispatches LaneOut(Alarm) in T26.
+  #   3. enqueue_confirmed: release W to send Out(W, RequestGreen) after alarm_emitted and confirm C dequeues LaneIn(RequestGreen(W)) in Alarm.
+  car 1 at 0 from w
+  car 2 at 500 from e sneaks
   ```
-  *Timing anchors (log ms):* `car 1` sneaks at `0` -> `LaneIn(Entered(W))` ->
-  `LaneOut(Violation(W))` -> atomic shutdown ending in `LaneOut(Alarm)` at
-  `0` ms; `W` and `E` enter `Alarm` via `AllRed`. `car 2` arrives at `5000` ms
-  (`>> ORDER_MARGIN` after `0`), producing `In(E, CarWaiting)`, which `E`
-  ignores in `Alarm` (no `Out(E, Request)`, no `Light(E, Green)`).
+  *Scheduling and proof of receipt:* Same W waiter / E runner setup as S13.
+  `W` retains outstanding `Granted(W)` at `grant_ready` while `car 2` sneaks
+  at `E` (`500` ms) and triggers `T26` (`LaneIn(Entered(E))` ->
+  `LaneOut(Violation(E))` -> ... -> `LaneOut(Alarm)`). Only after
+  `alarm_emitted` does `W` send `Out(W, RequestGreen)` (before processing
+  `AllRed(W)`). `C` dequeues `RequestGreen(W)` in `Alarm`, logs
+  `LaneIn(RequestGreen(W))` (proving M2 receipt), and ignores it (no
+  `LaneOut(Light(W, Green))`).
 
 - **S10** was added when deriving S4's expected log showed that S4 never
   reaches T2: its last west car arrives at 41000, before W asks again at 41500.
@@ -205,8 +217,8 @@ the scenario challenges the property and the test checks it on the log
 
 > Under the Issue #1 contract (implemented in Issue #2), v1 `T8` and `T9`
 > move to M2 `T26`, and v1 `T10` moves to M2 `T14`/`T19`/`T20`. `T3a`,
-> `T7a`–`T7c`, and `T12b` are defensive/race transitions (car arriving during
-> `Activating`/`Releasing`, or competing `Request` during `GrantPending`).
+> `T7a`–`T7c`, and `T12b` are defensive/race transitions that are **untested**
+> by S1–S14 (no X in the matrix; covered by unit tests in Issue #2).
 > S12–S14 are planned for Issue #2; existing S1–S11 expected logs are not
 > modified here.
 
@@ -245,12 +257,13 @@ the scenario challenges the property and the test checks it on the log
      its exit code is not 0;
   8. runs the whole-log checks for P1 (never both green), P2 (no
      `Light(Green)` / `LaneOut(Light(d, Green))` while the count of entries,
-     `CarIn`/`LaneIn(Entered)` or `Violation`, minus exits
-     `CarOut`/`LaneIn(Exited)` is above 0), P6 (every `Violation` is followed
-     by `LaneOut(Alarm)`, with no green in between) and P7 (no green after
-     `LaneOut(Alarm)`). (Issue #2 updates `log_checks.py` for
-     `LaneOut(Light(d, Green))`, `LaneIn(Entered(d))`, `LaneIn(Exited(d))`,
-     and `LaneOut(Violation(d))`.)
+     `CarIn` or `Violation` in v1, or `LaneIn(Entered(d))` in Issue #2
+     — counting each entry **once**, even when classified as `Violation` —
+     minus exits `CarOut`/`LaneIn(Exited(d))` is above 0), P6 (every
+     `Violation` is followed by `LaneOut(Alarm)`, with no green in between)
+     and P7 (no green after `LaneOut(Alarm)`). (Issue #2 updates
+     `log_checks.py` for `LaneOut(Light(d, Green))`, `LaneIn(Entered(d))`,
+     `LaneIn(Exited(d))`, and `LaneOut(Violation(d))`.)
 - `REPEAT=n` runs every scenario n times. CI runs `REPEAT=10` for S5, as
   criterion 4 requires.
 - The comparison is never reimplemented in the tests: tracecheck is the only
@@ -280,11 +293,12 @@ it is part of the test.
   - Every car that drives in, on green or not (`runs_red`, `sneaks`), is
     handed over the same way, and that end's hardware sends `Exited` `cross`
     ms later (unless the car is `stuck`).
-- **Deterministic causal scheduling (Issue #2).** For S13 (before-siren
-  activation attempt), the Issue #2 test harness provides a causal barrier
-  that holds `Out(W, RequestGreen)` in transit before `LaneCoordinator`'s
-  inbox until `LaneOut(Alarm)` has been logged, then delivers it—avoiding
-  any timing guess.
+- **Deterministic causal scheduling (Issue #2).** For S13 and S14, the
+  Issue #2 test harness provides causal gates (`grant_ready`,
+  `shutdown_starting`, `alarm_emitted`, `enqueue_confirmed`) so `RequestGreen`
+  delivery relative to `T26` and `LaneOut(Alarm)` is deterministic without
+  assumed wall times. Both S13 and S14 verify M2 receipt via
+  `LaneIn(RequestGreen(W))` in `Alarm` (sender `Out` alone is insufficient).
 - **Faults, per car.**
   - `stuck`: the car never leaves, so there is no `Exited`. Cars do not
     overtake (SPEC §2.4), so no car that entered behind it, in the same

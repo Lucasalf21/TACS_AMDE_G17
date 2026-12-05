@@ -99,13 +99,13 @@ named values. A property holds under the assumptions stated with it and in
 
 | # | Kind | Property | Hazard if violated |
 |---|---|---|---|
-| P1 | safety | *draft* The two lights are never `Green` at the same time (modeled applied lights in M2, and logged `Light(d, Green)` / `Light(d, Red)`). | head-on collision in the tunnel (severe) |
-| P2 | safety | *draft* An end turns `Green` only when the tunnel is empty: every car reported entering (`Entered`, or `Violation` for a car that entered on red) has been seen leaving (`Exited`) at the M2 serialization point. | a car meets cars still inside, possibly oncoming (severe) |
-| P3 | bounded response | *draft* An end that requests the lane turns `Green` within `WAIT_LIMIT` = 70 s of its `Request`, unless an alarm comes first. Assumes every car leaves within `CROSS_TIMEOUT` of entering (otherwise E1 applies). | drivers wait for ever at a red light (medium) |
-| P4 | timing | *draft* A `Green` end turns `Red` within `MAX_GREEN` = 30 s of the later of two events: the other end's `Request`, and its own `Light(d, Green)`. While cars keep waiting at the green end, it does not turn red before `MAX_GREEN`. Unless an alarm comes first. | the other end is starved (P3); a premature switch cuts a platoon short (low) |
-| P5 | robustness | *draft* If a car has not been seen leaving `CROSS_TIMEOUT` = 20 s after it entered, the alarm sounds at that moment, and only then (E1). Assumes cars leave in the order they entered (no overtaking) and a working car crosses in about `CROSS`. | a stuck car blocks the tunnel with no warning, or false alarms stop traffic for nothing (medium) |
-| P6 | safety | *draft* A car entering at a `Red` end is reported as a `Violation` at the M2 serialization point, and the alarm follows it, with no light turning green in between (E2). No time bound: it is an order of events, checked on the log. Assumes the entry sensor detects every car. | a red-light runner goes unnoticed and may meet oncoming traffic (high) |
-| P7 | safety | *draft* After the alarm has sounded, no light turns `Green` (until restart). | traffic resumes past a stuck car or a violation (severe) |
+| P1 | safety | *draft* The two modeled applied lights (`light_W`, `light_E` in M2, logged as `LaneOut(Light(d, Green))` / `LaneOut(Light(d, Red))`) are never `Green` at the same time. | head-on collision in the tunnel (severe) |
+| P2 | safety | *draft* An end turns `Green` (`LaneOut(Light(d, Green))`) only when the tunnel is empty at the M2 serialization point: every car observed entering (`LaneIn(Entered(d))`, counted once even when classified as `Violation(d)`) has been seen leaving (`LaneIn(Exited(d))`). | a car meets cars still inside, possibly oncoming (severe) |
+| P3 | bounded response | *draft* An end that requests the lane turns `Green` (`LaneOut(Light(d, Green))`) within `WAIT_LIMIT` = 70 s of its `Request`, unless an alarm comes first. Assumes every car leaves within `CROSS_TIMEOUT` of entering (otherwise E1 applies). | drivers wait for ever at a red light (medium) |
+| P4 | timing | *draft* A `Green` end turns `Red` (`LaneOut(Light(d, Red))`) within `MAX_GREEN` = 30 s of the later of two events: the other end's `Request` arriving at M2, and its own `LaneOut(Light(d, Green))`. While cars keep waiting at the green end, it does not turn red before `MAX_GREEN`. Unless an alarm comes first. | the other end is starved (P3); a premature switch cuts a platoon short (low) |
+| P5 | robustness | *draft* If a car has not been seen leaving `CROSS_TIMEOUT` = 20 s after it entered (`LaneIn(Entered(d))` / `LaneOut(StartTimer(Cross, 20000))`), `LaneIn(Timeout(Cross))` fires at that moment (and only then), followed in the same atomic transition (`T25`) by `ClearTimer(Cross)`, `StopTimer(MaxGreen)`, both reds, `Alarm` latch, and `LaneOut(Alarm)` (E1). Assumes cars leave in the order they entered (no overtaking) and a working car crosses in about `CROSS`. | a stuck car blocks the tunnel with no warning, or false alarms stop traffic for nothing (medium) |
+| P6 | safety | *draft* A car observed entering at a `Red` modeled light (`LaneIn(Entered(d))` while `light[d] = Red`) is classified as `LaneOut(Violation(d))` at the M2 serialization point, and `LaneOut(Alarm)` follows it in the same atomic transition (`T26`), with no `LaneOut(Light(..., Green))` in between (E2). No time bound: it is an order of events, checked on the log. Assumes the entry sensor detects every car. | a red-light runner goes unnoticed and may meet oncoming traffic (high) |
+| P7 | safety | *draft* After `LaneOut(Alarm)` has been committed, no light turns `Green` (`LaneOut(Light(..., Green))`) until restart. | traffic resumes past a stuck car or a violation (severe) |
 
 **Derivation of `WAIT_LIMIT` (P3).** P3 is measured from an end's `Request`
 to its `Light(d, Green)`. In the worst case, end X requests while the lane is
@@ -168,7 +168,7 @@ it. A driver who finds the light green drives in without stopping (J2).*
 - Every car passes the waiting sensor before the entry sensor, also when the
   light is green, and each sensor reports each car exactly once. The one
   exception considered is a red-light runner the waiting sensor misses (E2,
-  M1 T8).
+  M2 T26).
 - A car at the head of the line at a green light normally drives in within a
   few seconds. A car that stalls there and never drives in is considered: the
   other end still gets the lane within `WAIT_LIMIT`, through `MAX_GREEN`
@@ -187,22 +187,32 @@ it. A driver who finds the light green drives in without stopping (J2).*
   `Entered` always reaches the coordinator before an `Exited` from the same
   hardware, and an end's `RequestGreen` always reaches the coordinator after
   its `Request`. There is no order between messages from different senders (D7).
-- **Physical vs. modeled boundary (open choice for coordinator review).**
-  `LaneCoordinator` (M2) owns the authoritative modeled lights (`light_W`,
-  `light_E`) and logs `Light(d, Green)` / `Light(d, Red)` before sending the
-  asynchronous notification to `EndHardware` (`hwW`, `hwE`). Because `hwW` and
-  `hwE` are separate threads with bounded queues, there is a small transit gap
-  between M2 committing `Light(d, Red)` and `hw` updating the light seen by
-  fake cars: a car that `hw` already saw as entering on `Green` just before
-  `Light(d, Red)` arrived at `hw` can send `Entered(d)` that reaches M2 after
-  M2 committed `light[d] = Red`, causing M2 to classify it as `Violation(d)`
-  (P6 at the serialization point). Similarly, if `n = 0` at `Revoke` (e.g.
-  stalled car, S8), `Light(W, Red)` and `Light(E, Green)` are sent
-  sequentially by M2 (`W` red before `holder = none` and `E` granted), but
-  `hwW` and `hwE` dequeue asynchronously. Test scenarios keep `ORDER_MARGIN`
-  = 500 ms between `Revoke` and scheduled entries; for real-world physical
-  dilemma-zone immunity, the coordinator would need an explicit all-red
-  clearance delay (not in v1/Issue #2, where D2 excludes amber/clearance).
+- **Modeled vs. hardware semantics (and flagged design decision).**
+  The normative guarantees P1, P2, P6, and P7 hold at **M2's serialized
+  modeled entry observation (`LaneIn(Entered(d))`) and modeled light
+  commitment (`light_W`, `light_E` / `LaneOut(Light(d, ...))`)**.
+  `Light(Green)` / `Light(Red)` sent from M2 to `EndHardware` (`hwW`, `hwE`)
+  are **asynchronous notifications** to the fake environment, not
+  authoritative permission; expected traces must not claim driver-visible
+  updates (`hw -> cars`) or physical actuation without log evidence.
+  - *Stale notified green:* Because `hwW` and `hwE` dequeue `Light(...)`
+    asynchronously, `hw` can still hold a stale notified `Green` while
+    `Light(Red)` is in flight (after `Revoke` or `Alarm`). If a car drives in
+    on that stale notified green, `hw[d]` sends `Entered(d)` to M2: in
+    `Operating` with `light[d] = Red`, M2 classifies it at the serialization
+    point as `Violation(d)` (`T26`) and latches `Alarm`; in `Alarm`, M2 logs
+    `LaneIn(Entered(d))` and ignores it (`D5`, `D10`).
+  - *No fixed-delay or `ORDER_MARGIN` safety claim:* Under arbitrary
+    asynchronous delivery between M2 and hardware, no fixed all-red delay
+    suffices to guarantee physical-level ordering without acknowledgment or
+    synchronous hardware coupling, and `ORDER_MARGIN` = 500 ms (TEST.md §3.3)
+    is solely a test-scenario spacing rule to avoid random log interleaving
+    across threads—never a protocol safety mechanism.
+  - *Flagged choice for coordinator:* If the team requires preventing a
+    stale notified green from triggering `Violation(d)` during `Revoke`, an
+    additional design decision is needed (e.g., an acknowledged/synchronous
+    hardware light barrier or an epoch/grace tag on `Light`/`Entered`); under
+    the current Issue #1 contract, M2's serialized `light[d]` is authoritative.
 - Cars only drive through the tunnel. Nobody stops or turns back inside it,
   except a stuck car (E1).
 
@@ -322,11 +332,18 @@ The protocol:
    `n = 0`, and `Operating`.
 3. *Modeled actuation:* `C` updates `light_W` / `light_E` in its own state
    atomically with the transition.
-4. *Log order vs. hardware effectiveness:* Following D9, `C` logs all outputs
-   of a transition (e.g. `LaneOut(Light(d, Green))` or `LaneOut(Violation(d))`,
-   `LaneOut(Light(W, Red))`, …, `LaneOut(Alarm)`) **before** sending them.
-   `EndHardware` receives `Light(Green)` / `Light(Red)` asynchronously and
-   updates the light visible to fake cars when it dequeues that message.
+4. *Log commitment vs. dispatch and hardware effectiveness:* Following D9,
+   `C` logs all outputs of a transition (`LaneOut(...)`) **before** dispatching
+   (`inbox.put(...)`) them to `hw`, `W`/`E`, or `siren`. Thus `LaneOut(...)`
+   records **M2's log commitment** at the serialization point, not receipt or
+   physical actuation by the target thread. `EndHardware` receives
+   `Light(Green)` / `Light(Red)` asynchronously and updates the light visible
+   to fake cars when it dequeues that message; expected traces must not claim
+   driver-visible updates or physical actuation without log evidence.
+   Separately, `C` logs `LaneIn(RequestGreen(d))` when it dequeues
+   `RequestGreen(d)` at the serialization point, distinguishing sender
+   emission (`Out(d, RequestGreen)`) from M2 receipt/processing (including
+   when ignored in `Alarm`).
 
 P1, P2, P6, and P7 follow by design from M2 owning both applied lights,
 occupancy, and the alarm latch at a single serialization point.
@@ -335,8 +352,8 @@ occupancy, and the alarm latch at a single serialization point.
 
 *Draft.* What is logged, and by whom (D9):
 - the ends log `CarWaiting` received from their hardware (`In`) and everything they send to `C` (`Out`);
-- the coordinator logs `Entered` and `Exited` received from hardware (`LaneIn`), its own timeouts (`LaneIn`), its `Violation` classification (`LaneOut`), and everything it sends (`LaneOut`);
-- messages between an end and the coordinator are logged once, by the sender;
+- the coordinator logs `Entered` and `Exited` received from hardware (`LaneIn`), `RequestGreen` dequeued at the serialization point (`LaneIn`), its own timeouts (`LaneIn`), its `Violation` classification (`LaneOut`), and everything it sends (`LaneOut`);
+- messages between an end and the coordinator are logged once by the sender (`Out` / `LaneOut`), except `RequestGreen`, which is also logged by the coordinator on receipt (`LaneIn(RequestGreen(d))`) as proof of M2 delivery;
 - messages between the cars and the hardware are not logged.
 
 Each component logs a transition's outputs before it sends them (D9), so the
@@ -350,7 +367,7 @@ log follows causality and the expected logs are deterministic.
 | `Entered` | hardware → coordinator | the entry sensor: a car drove into the tunnel at this end (direct, causal) | `LaneIn(Entered(W))` |
 | `Exited` | hardware → coordinator | the exit sensor: a car left the tunnel at this end (direct, causal) | `LaneIn(Exited(E))` |
 | `Request` | end → coordinator | a car is waiting: ask for the lane | `Out(W, Request)` |
-| `RequestGreen` | end → coordinator | granted end asks coordinator to commit `Green` | `Out(W, RequestGreen)` |
+| `RequestGreen` | end → coordinator | granted end asks coordinator to commit `Green` | `Out(W, RequestGreen)` (sent), `LaneIn(RequestGreen(W))` (dequeued at M2) |
 | `RequestRelease` | end → coordinator | end asks coordinator to apply `Red` and release the lane | `Out(W, RequestRelease)` |
 | `Granted` | coordinator → end | permission for this end to request green (`RequestGreen`) | `LaneOut(Granted(W))` |
 | `Revoke` | coordinator → end | give the lane back (`MAX_GREEN` expired) | `LaneOut(Revoke(W))` |
@@ -396,7 +413,6 @@ sequenceDiagram
     C->>HW: Light(Green)
     C->>W: LightApplied(Green)
     Note over W: T3b (Green)
-    HW->>Car: Green
     Car->>HW: enter
     HW->>C: Entered(W)
     Note over C: T13 (n = 1)
@@ -409,7 +425,6 @@ sequenceDiagram
     C->>HW: Light(Red)
     C->>W: LightApplied(Red)
     Note over W: T8a (Idle)
-    HW->>Car: Red
     Note left of Car: t ≈ CROSS (fake crossing time)
     Car->>HE: leave
     HE->>C: Exited(E)
@@ -428,6 +443,7 @@ In(W, CarWaiting)
 Out(W, Request)
 LaneOut(Granted(W))
 Out(W, RequestGreen)
+LaneIn(RequestGreen(W))
 LaneOut(Light(W, Green))
 LaneOut(LightApplied(W, Green))
 LaneIn(Entered(W))
@@ -595,9 +611,10 @@ inbox (Issue #2).*
   feeds an expired deadline to `step` as `Timeout(...)`, logged as `LaneIn`.
 - **`step` of M2 takes the times** as a third, constant argument, so that
   `StartTimer` carries its duration while the function stays pure.
-- **Logging (D9).** A thread logs all the outputs of a transition, then sends
-  them. The ends log `CarWaiting` as `In`; the coordinator logs `Entered`,
-  `Exited`, and timeouts as `LaneIn`, and its outputs (`Violation`, `Light`,
+- **Logging (D9).** A thread logs all the outputs of a transition, then
+  dispatches them. The ends log `CarWaiting` as `In`; the coordinator logs
+  `Entered`, `Exited`, `RequestGreen` (receipt at the serialization point),
+  and timeouts as `LaneIn`, and its outputs (`Violation`, `Light`,
   `LightApplied`, `CarEntered`, `Granted`, `Revoke`, `AllRed`, `Alarm`, timer
   commands) as `LaneOut`.
 - **Failures.** A thread that raises records the error in the run context,
@@ -628,7 +645,7 @@ inbox (Issue #2).*
 | D6 | *draft* Times are given to the system at start | tests run faster with shorter times |
 | D7 | *draft* Requests are served first come, first served: in the order they reach the coordinator's inbox | the single inbox already orders them; no extra state. S5 accepts either order (`or`) |
 | D8 | *draft* An end requests release (`RequestRelease`) as soon as no car is waiting at it (T6), not only on `Revoke`; M2 applies `Red` before releasing `holder` | an idle end never holds the lane; `MAX_GREEN` only matters under continuous traffic |
-| D9 | *draft* Each message is logged once: `CarWaiting` by the receiving end (`In`), `Entered`/`Exited` by M2 (`LaneIn`), messages between components by the sender (`Out`/`LaneOut`), timeouts by M2 (`LaneIn`). A transition's outputs are logged before they are sent | the actual log follows causality at the serialization point, so expected logs need `or` only for real races |
+| D9 | *draft* `CarWaiting` is logged by the receiving end (`In`), `Entered`/`Exited`/timeouts by M2 (`LaneIn`), `RequestGreen` by both sender (`Out`) and M2 receipt (`LaneIn`), and all other component-to-component messages once by the sender (`Out`/`LaneOut`). A transition's outputs are logged before dispatch | the actual log follows causality at the serialization point, distinguishes log commitment from dispatch, and proves M2 receipt of ignored `RequestGreen` |
 | D10 | *draft* The alarm is latched: M2 clears every crossing deadline (`ClearTimer(Cross)`), stops `MAX_GREEN`, applies both reds (`Light(W, Red)`, `Light(E, Red)`, `AllRed(W)`, `AllRed(E)`), latches `Alarm`, and sounds `Alarm` in one atomic transition without waiting for acknowledgments; every later event is ignored until restart (recovery excluded, §2.4) | smallest safe model; no post-fault activation can take effect (P7) |
 | D11 | *draft* `CROSS_TIMEOUT` follows the oldest car inside: one deadline per car, kept FIFO by the cross timer (`StartTimer(Cross)` per entry, `StopTimer(Cross)` per exit, `ClearTimer(Cross)` when the alarm latches) | single lane with no overtaking means cars leave in the order they entered; the decision function stays clock-free and the log deterministic |
 | D12 | *draft* Red-entry `Violation` is observed at the M2 serialization point (`Entered(d)` when `light[d] = Red`); M2 owns the alarm and both applied lights | one serialization point eliminates races between grant activation and red-entry/alarm (P2, P6, P7) |
