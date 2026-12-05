@@ -1,0 +1,81 @@
+# S12: normal grant control and handover with queued request (J3, P1, P2, P3, P4; Issue #1 candidate oracle)
+# STATUS: CANDIDATE / NOT FINAL — P3 (WAIT_LIMIT) anchor and bound are OPEN in SPEC.md §2.2
+#   (Choice A: 70000 ms from Out(Request) or LaneIn(Request) under bounded-handoff assumption,
+#    vs. Choice B: 70000 + Δ from chosen anchor). All P3 anchor/bounds are intentionally omitted
+#   and marked PENDING below so this file cannot be claimed final until P3 is resolved.
+# Derived blindly from SPEC.md (contract commit 39c5aae), TEST.md S12 input, and tracecheck/README.md.
+# Inputs: car 1 at 0 from w; car 2 at 5000 from e; car 3 at 11500 from w (cross=10500, headway=2000).
+# Transitions exercised: T1, T3, T3b, T6, T8a, T12, T12a, T13, T17, T20, T21, T22, T23, T24.
+# Bounds checked: P4 (MAX_GREEN = 30000 ms, anchored at LaneOut(Light(E, Green)) since W is already
+#   queued at LaneIn(Request(W)) ahead of 12500 exit); P5 timer duration 20000 ms in StartTimer(Cross).
+#   P3 WAIT_LIMIT bounds: PENDING SPEC.md §2.2 decision.
+
+# --- car 1 arrives at W (t = 0 ms) ---
+In(W, CarWaiting)                                   # car 1 arrives at W (t = 0)
+Out(W, Request)                                     # T1 (W: Idle -> Requesting, waiting = 1); PENDING P3 anchor (SPEC §2.2)
+LaneIn(Request(W))                                  # M2 dequeues Request(W); PENDING P3 anchor (SPEC §2.2)
+LaneOut(Granted(W))                                 # T12 (C: Free -> Held.GrantPending, holder = W)
+Out(W, RequestGreen)                                # T3 (W: Requesting -> Activating)
+LaneIn(RequestGreen(W))                             # M2 dequeues RequestGreen(W)
+LaneOut(Light(W, Green))                            # T12a (C: Held.GrantPending -> Held.Active, light_W = Green, queue = []); PENDING P3 WAIT_LIMIT bound
+LaneOut(LightApplied(W, Green))                     # T12a (W receives LightApplied(Green) -> T3b: Activating -> Green)
+
+# --- car 1 enters at W (t = 2000 ms) ---
+LaneIn(Entered(W))                                  # car 1 enters at W (reported=True, t = 2000)
+LaneOut(StartTimer(Cross, 20000))                   # T13 (C: n = 1); P5: CROSS_TIMEOUT
+LaneOut(CarEntered(W))                              # T13
+Out(W, RequestRelease)                              # T6 (W: Green -> Releasing, waiting = 0)
+LaneOut(StopTimer(MaxGreen))                        # T17 (C: Held.Active -> Draining, light_W = Red, holder = none, expected_exit = E)
+LaneOut(Light(W, Red))                              # T17 (Red applied before holder release)
+LaneOut(LightApplied(W, Red))                       # T17 (W receives LightApplied(Red) -> T8a: Releasing -> Idle)
+
+# --- car 2 arrives at E while draining (t = 5000 ms) ---
+In(E, CarWaiting)                                   # car 2 arrives at E (t = 5000)
+Out(E, Request)                                     # T1 (E: Idle -> Requesting, waiting = 1); PENDING P3 anchor (SPEC §2.2)
+LaneIn(Request(E))                                  # T21 (C: Draining -> Draining, queue = [E]); PENDING P3 anchor (SPEC §2.2)
+
+# --- car 3 arrives at W while draining (t = 11500 ms; 1000 ms = 2 x ORDER_MARGIN before 12500 exit) ---
+In(W, CarWaiting)                                   # car 3 arrives at W (t = 11500)
+Out(W, Request)                                     # T1 (W: Idle -> Requesting, waiting = 1); PENDING P3 anchor (SPEC §2.2)
+LaneIn(Request(W))                                  # T21 (C: Draining -> Draining, queue = [E, W], observed before 12500 exit); PENDING P3 anchor (SPEC §2.2)
+
+# --- car 1 exits at E (t = 12500 ms); E granted with W already queued ---
+LaneIn(Exited(E))                                   # car 1 exits at E (t = 12500)
+LaneOut(StopTimer(Cross))                           # T20 (C: Draining -> empty, n = 0, expected_exit = none)
+LaneOut(Granted(E))                                 # T24 (C: empty -> Held.GrantPending, holder = E, queue = [W])
+Out(E, RequestGreen)                                # T3 (E: Requesting -> Activating)
+LaneIn(RequestGreen(E))                             # M2 dequeues RequestGreen(E)
+t1: LaneOut(Light(E, Green))                        # T12a (C: Held.GrantPending -> Held.Active, light_E = Green, queue = [W]); P4 anchor; PENDING P3 WAIT_LIMIT bound
+LaneOut(LightApplied(E, Green))                     # T12a (E receives LightApplied(Green) -> T3b: Activating -> Green)
+LaneOut(StartTimer(MaxGreen, 30000))                # T12a (W already queued); P4: MAX_GREEN
+
+# --- car 2 enters at E (t = 14500 ms) ---
+LaneIn(Entered(E))                                  # car 2 enters at E (reported=True, t = 14500)
+LaneOut(StartTimer(Cross, 20000))                   # T13 (C: n = 1); P5: CROSS_TIMEOUT
+LaneOut(CarEntered(E))                              # T13
+Out(E, RequestRelease)                              # T6 (E: Green -> Releasing, waiting = 0)
+LaneOut(StopTimer(MaxGreen))                        # T17 (C: Held.Active -> Draining, light_E = Red, holder = none, expected_exit = W)
+LaneOut(Light(E, Red))  within 30000 of t1          # T17 (Red applied before holder release); P4: MAX_GREEN
+LaneOut(LightApplied(E, Red))                       # T17 (E receives LightApplied(Red) -> T8a: Releasing -> Idle)
+
+# --- car 2 exits at W (t = 25000 ms); W granted with empty queue ---
+LaneIn(Exited(W))                                   # car 2 exits at W (t = 25000)
+LaneOut(StopTimer(Cross))                           # T20 (C: Draining -> empty, n = 0, expected_exit = none)
+LaneOut(Granted(W))                                 # T23 (C: empty -> Held.GrantPending, holder = W, queue = [])
+Out(W, RequestGreen)                                # T3 (W: Requesting -> Activating)
+LaneIn(RequestGreen(W))                             # M2 dequeues RequestGreen(W)
+LaneOut(Light(W, Green))                            # T12a (C: Held.GrantPending -> Held.Active, light_W = Green, queue = []); PENDING P3 WAIT_LIMIT bound
+LaneOut(LightApplied(W, Green))                     # T12a (W receives LightApplied(Green) -> T3b: Activating -> Green)
+
+# --- car 3 enters at W (t = 27000 ms) ---
+LaneIn(Entered(W))                                  # car 3 enters at W (reported=True, t = 27000)
+LaneOut(StartTimer(Cross, 20000))                   # T13 (C: n = 1); P5: CROSS_TIMEOUT
+LaneOut(CarEntered(W))                              # T13
+Out(W, RequestRelease)                              # T6 (W: Green -> Releasing, waiting = 0)
+LaneOut(StopTimer(MaxGreen))                        # T17 (C: Held.Active -> Draining, light_W = Red, holder = none, expected_exit = E)
+LaneOut(Light(W, Red))                              # T17 (Red applied before holder release)
+LaneOut(LightApplied(W, Red))                       # T17 (W receives LightApplied(Red) -> T8a: Releasing -> Idle)
+
+# --- car 3 exits at E (t = 37500 ms); lane returns to Free ---
+LaneIn(Exited(E))                                   # car 3 exits at E (t = 37500)
+LaneOut(StopTimer(Cross))                           # T20, then T22 (C: Draining -> empty -> Free, n = 0, queue = [])
