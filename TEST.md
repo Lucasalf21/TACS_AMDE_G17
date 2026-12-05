@@ -24,7 +24,7 @@ messages the system must log, written from the specification.
 1. **Coverage.** The scenarios exercise every journey (J1–J3), every
    alternative and exception flow (A1, A2, E1, E2), and the reachable
    transitions of M1 and M2, as section 2 shows. Defensive race transitions
-   (`T3a`, `T5a`, `T7a`–`T7c`, `T16a`, `T16b`, `T17c`, `T18c`) and
+   (`T3a`, `T5a`, `T7a`–`T7c`, `T16a`, `T16b`) and
    M1 `T11` / ignored-input conformance are covered by planned Issue #2 unit
    and transition tests (including a stuck platoon with a pending or
    simultaneously due `MaxGreen` timer). Coverage marked for S12–S14 and
@@ -207,7 +207,7 @@ the scenario challenges the property and the test checks it on the log
 | A2 | | | | | X | | | | | | | | | |
 | E1 | | | | | | X | | | | | X | | | |
 | E2 | | | | | | | X | | X | | | | X | X |
-| P1 | X | X | X | X | X | X | X | X | X | X | X | X | X | X |
+| P1 | | | X | X | X | | | X | | X | | X | X | X |
 | P2 | X | X | X | X | X | | | X | | X | | X | X | X |
 | P3 | | | X | X | X | | | X | | X | | X | | |
 | P4 | | | | X | | | | X | | | | X | | |
