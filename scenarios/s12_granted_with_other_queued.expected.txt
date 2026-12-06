@@ -1,0 +1,114 @@
+# S12: east granted while west is already queued, a car stalled at east (A1, J3, P1, P2, P3, P4 both bounds from E's own green)
+# Derived from SPEC.md (Table 4, M1, M2, P2, P3, P4, D3, D5, D7, D8, D9, §2.4 FIFO, §3.4 logging) and
+# TEST.md 3.2 (headway = 2000, cross = 10500, stall: never drives in and blocks the line) and 3.3.
+# Timeline: car 1 is granted at once at W and drives in at 2000 (green at 0 + headway); W releases (T6)
+# and the lane drains until car 1 leaves at E at 12500 (2000 + cross). Car 2 (stall) waits at E from 5000
+# and car 3 at W from 7000: both requests reach C while it is Draining (T21), so queue = [E, W] (D7).
+# At 12500 the lane is empty and E is granted with W still queued (T24), which starts MAX_GREEN in the
+# same transition, before E's Light(Green). Car 2 never drives in, so E stays Green (waiting = 1) and
+# never releases on its own (D8). At 42500 (12500 + MAX_GREEN) the green timer fires: E is revoked with
+# no car inside (n = 0), turns red, releases and asks again (T7); the release is T18 and W is granted at
+# once (T23). Car 3 drives in at 44500 (green at 42500 + headway) and leaves at E at 55000 (+ cross);
+# E, queued behind W's green (T15), gets the lane back (T20, T23). Car 2 is still stalled, so E stays green.
+# Events on different threads are never closer than ORDER_MARGIN except as noted below.
+# Order at ~12500: one causal chain. C logs all the outputs of T20/T24 (StopTimer(Cross), Granted(E),
+# StartTimer(MaxGreen)) before it sends any of them (SPEC §3.4, "Logging (D9)"), so E's Light(Green)
+# follows StartTimer(MaxGreen) in the log: no `or` there.
+# Race at ~42500: once C has logged and sent Granted(W) (T23), W's Light(Green) (W's thread) and C's
+# handling of E's Request (T15, StartTimer(MaxGreen) on C's thread) happen at the same moment, so the
+# two lines may come in either order: two alternatives, written as whole logs, identical except for
+# those two lines. C handles E's Released before E's Request (FIFO from one sender, §2.4).
+# P2 is checked by the order: E's first Light(Green) comes only after car 1's CarOut; W's Light(Green)
+# comes with n = 0 (car 2 never entered); E's second Light(Green) only after car 3's CarOut.
+# P3 is bounded from each Request of an end that is later granted (t1: E; t2: W; t4: E asking again)
+# to that end's Light(Green).
+# P4 on E's first green: the two events are W's Request (t2, ~7000) and E's own Light(Green) (t3,
+# ~12500); the later is t3, so both bounds count from E's Light(Green), NOT from the grant or the
+# StartTimer(MaxGreen) of T24. Car 2 is still waiting at E, so the lower bound applies too.
+# P4 on W's green: the two events are E's second Request (t4) and W's own Light(Green) (t5); t5 is
+# later by causality (E logs its Request before it sends Released, D9, and W is granted only after
+# that Released). W turns red at once when car 3 enters (D8), so only the upper bound applies.
+# No final `...`: at the end no timer runs (MaxGreen stopped by T17 at 44500, Cross by T20 at 55000) and
+# W is not waiting (D3), so nothing may follow E's second green (checked over QUIET).
+In(W, CarWaiting)                       # car 1 at the west stop line, 0 ms
+Out(W, Request)                         # T1 (W: Idle -> Requesting, waiting = 1)
+LaneOut(Granted(W))                     # T12 (C: Free -> Held, holder = W)
+Out(W, Light(Green))                    # T3 (W: Requesting -> Green), ~0 ms
+In(W, Entered)                          # car 1 drives in, 2000 ms (green at 0 + headway)
+Out(W, CarIn)                           # T6 (waiting = 1: W -> Idle)
+Out(W, Light(Red))                      # T6
+Out(W, Released)                        # T6
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none; green timer not running)
+In(E, CarWaiting)                       # car 2 (stall) at the east stop line, 5000 ms
+t1: Out(E, Request)                     # T1 (E: Idle -> Requesting, waiting = 1); C: T21 (queue = [E]), no output
+In(W, CarWaiting)                       # car 3 at the west stop line, 7000 ms
+t2: Out(W, Request)                     # T1 (W: Idle -> Requesting, waiting = 1); C: T21 (queue = [E, W]), no output
+In(E, Exited)                           # car 1 leaves at the east end, 12500 ms (2000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T20 (n = 0), then choice: queue = [E, W]
+LaneOut(Granted(E))                     # T24 (C -> Held, holder = E, queue = [W])
+LaneOut(StartTimer(MaxGreen, 30000))    # T24 (W waits in the queue), ~12500 ms   P4: MAX_GREEN
+t3: Out(E, Light(Green))  within 70000 of t1   # T3 (E: Requesting -> Green), ~12500 ms   P3: WAIT_LIMIT; car 2 stalls and never drives in
+LaneIn(Timeout(MaxGreen))               # green timer fires, ~42500 ms (T24 + MAX_GREEN)
+LaneOut(Revoke(E))                      # T16 (C stays Held, holder = E, n = 0)
+Out(E, Light(Red))  after 30000 of t3  within 30000 of t3   # T7 (E: Green -> Requesting), ~42500 ms   P4: MAX_GREEN (both bounds, from E's own Light(Green) t3, later than W's Request t2)
+Out(E, Released)                        # T7
+t4: Out(E, Request)                     # T7 (waiting = 1: car 2 still at the stop line)
+LaneOut(StopTimer(MaxGreen))            # T18 (Released(E), n = 0: holder = none), then choice: queue = [W]
+LaneOut(Granted(W))                     # T23 (C -> Held, holder = W, queue = [])
+t5: Out(W, Light(Green))  within 70000 of t2   # T3 (W: Requesting -> Green), ~42500 ms   P3: WAIT_LIMIT
+LaneOut(StartTimer(MaxGreen, 30000))    # T15 for E's Request (C stays Held, holder = W, queue = [E]), ~42500 ms   P4: MAX_GREEN
+In(W, Entered)                          # car 3 drives in, 44500 ms (green at 42500 + headway)
+Out(W, CarIn)                           # T6 (waiting = 1: W -> Idle)
+Out(W, Light(Red))  within 30000 of t5  # T6, ~44500 ms   P4: MAX_GREEN (from W's green t5, later than E's Request t4)
+Out(W, Released)                        # T6
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none, queue = [E])
+In(E, Exited)                           # car 3 leaves at the east end, 55000 ms (44500 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T20 (n = 0), then choice: queue = [E]
+LaneOut(Granted(E))                     # T23 (C -> Held, holder = E, queue = [])
+Out(E, Light(Green))  within 70000 of t4   # T3 (E: Requesting -> Green), ~55000 ms   P3: WAIT_LIMIT; car 2 still stalled, E stays green
+or
+In(W, CarWaiting)                       # car 1 at the west stop line, 0 ms
+Out(W, Request)                         # T1 (W: Idle -> Requesting, waiting = 1)
+LaneOut(Granted(W))                     # T12 (C: Free -> Held, holder = W)
+Out(W, Light(Green))                    # T3 (W: Requesting -> Green), ~0 ms
+In(W, Entered)                          # car 1 drives in, 2000 ms (green at 0 + headway)
+Out(W, CarIn)                           # T6 (waiting = 1: W -> Idle)
+Out(W, Light(Red))                      # T6
+Out(W, Released)                        # T6
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none; green timer not running)
+In(E, CarWaiting)                       # car 2 (stall) at the east stop line, 5000 ms
+t1: Out(E, Request)                     # T1 (E: Idle -> Requesting, waiting = 1); C: T21 (queue = [E]), no output
+In(W, CarWaiting)                       # car 3 at the west stop line, 7000 ms
+t2: Out(W, Request)                     # T1 (W: Idle -> Requesting, waiting = 1); C: T21 (queue = [E, W]), no output
+In(E, Exited)                           # car 1 leaves at the east end, 12500 ms (2000 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T20 (n = 0), then choice: queue = [E, W]
+LaneOut(Granted(E))                     # T24 (C -> Held, holder = E, queue = [W])
+LaneOut(StartTimer(MaxGreen, 30000))    # T24 (W waits in the queue), ~12500 ms   P4: MAX_GREEN
+t3: Out(E, Light(Green))  within 70000 of t1   # T3 (E: Requesting -> Green), ~12500 ms   P3: WAIT_LIMIT; car 2 stalls and never drives in
+LaneIn(Timeout(MaxGreen))               # green timer fires, ~42500 ms (T24 + MAX_GREEN)
+LaneOut(Revoke(E))                      # T16 (C stays Held, holder = E, n = 0)
+Out(E, Light(Red))  after 30000 of t3  within 30000 of t3   # T7 (E: Green -> Requesting), ~42500 ms   P4: MAX_GREEN (both bounds, from E's own Light(Green) t3, later than W's Request t2)
+Out(E, Released)                        # T7
+t4: Out(E, Request)                     # T7 (waiting = 1: car 2 still at the stop line)
+LaneOut(StopTimer(MaxGreen))            # T18 (Released(E), n = 0: holder = none), then choice: queue = [W]
+LaneOut(Granted(W))                     # T23 (C -> Held, holder = W, queue = [])
+LaneOut(StartTimer(MaxGreen, 30000))    # T15 for E's Request (C stays Held, holder = W, queue = [E]), ~42500 ms   P4: MAX_GREEN
+t5: Out(W, Light(Green))  within 70000 of t2   # T3 (W: Requesting -> Green), ~42500 ms   P3: WAIT_LIMIT
+In(W, Entered)                          # car 3 drives in, 44500 ms (green at 42500 + headway)
+Out(W, CarIn)                           # T6 (waiting = 1: W -> Idle)
+Out(W, Light(Red))  within 30000 of t5  # T6, ~44500 ms   P4: MAX_GREEN (from W's green t5, later than E's Request t4)
+Out(W, Released)                        # T6
+LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
+LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none, queue = [E])
+In(E, Exited)                           # car 3 leaves at the east end, 55000 ms (44500 + cross)
+Out(E, CarOut)                          # T10 (E stays Requesting)
+LaneOut(StopTimer(Cross))               # T20 (n = 0), then choice: queue = [E]
+LaneOut(Granted(E))                     # T23 (C -> Held, holder = E, queue = [])
+Out(E, Light(Green))  within 70000 of t4   # T3 (E: Requesting -> Green), ~55000 ms   P3: WAIT_LIMIT; car 2 still stalled, E stays green
+# No final `...` (see the header).

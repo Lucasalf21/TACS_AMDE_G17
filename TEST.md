@@ -72,6 +72,7 @@ transitions that no earlier scenario covers.
 | S9 | Red-light runner missed by the waiting sensor | `car 1 at 0 from e sneaks` | car 1 enters at an idle red end: `Violation`, alarm, both red | E2, P1, P6, P7 | T8 |
 | S10 | Two cars wait at a red end while the lane drains | `car 1 at 0 from e`, `car 2 at 5000 from w`, `car 3 at 7000 from w` | W asks at 5000 and counts car 3 while still red; W green once car 1 has left (12500); both W cars cross under that green (entries at 14500, 16500), W releases after the second | J2, J3, P1, P2, P3 | T2 |
 | S11 | Stuck car with another car behind it (regression: alarm timers) | `car 1 at 0 from w stuck`, `car 2 at 1000 from w` | both cars enter (2000, 4000); car 1 never leaves, so car 2 cannot either; alarm at 22000; no further `Timeout(Cross)` for car 2 (its deadline is cleared) | E1, P1, P5 (both bounds), P7 | — |
+| S12 | East granted while west is already queued, a car stalled at east | `car 1 at 0 from w`, `car 2 at 5000 from e stall`, `car 3 at 7000 from w` | E and W both queue while the lane drains; at 12500 E is granted with W still queued (T24), so `MAX_GREEN` starts before E's light turns green; car 2 never drives in, so E stays green until revoked, 30 s after the later of W's request and E's own green, and not before; W green, car 3 crosses; E green again after it has left | A1, J3, P1, P2, P3, P4 (both bounds, from E's green) | — |
 
 All 26 transitions are covered (T1–T11 of M1, T12–T26 of M2). A scenario that
 fails unexpectedly is reduced and added as a regression scenario.
@@ -81,6 +82,12 @@ fails unexpectedly is reduced and added as a regression scenario.
 - **S11** is a regression scenario for a gap found in the review of T25: with
   more than one car inside, the alarm must stop every cross deadline, not only
   the one that fired (SPEC §3.3, notes on M2).
+- **S12** was added for issue #3: in S4 and S8 the `MAX_GREEN` timer starts
+  at the other end's request, after the green end's `Light(Green)`, and in S4
+  the second green end releases early. Only T24 starts the timer while its
+  grant is still on its way, so only here does P4's lower bound count from
+  `Light(Green)` and not from the grant. tracecheck's `after` has no
+  tolerance, so the test sees any gap.
 
 ### Traceability matrix
 
@@ -88,48 +95,48 @@ fails unexpectedly is reduced and added as a regression scenario.
 the scenario challenges the property and the test checks it on the log
 (P1, P2, P6 and P7 are also checked over every whole log).
 
-| Item | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 | S10 | S11 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| J1 | X | | | | X | | | | | | |
-| J2 | | X | | X | | | | | | X | |
-| J3 | | | X | X | X | | | | | X | |
-| A1 | | | | X | | | | X | | | |
-| A2 | | | | | X | | | | | | |
-| E1 | | | | | | X | | | | | X |
-| E2 | | | | | | | X | | X | | |
-| P1 | X | X | X | X | X | X | X | X | X | X | X |
-| P2 | X | X | X | X | X | | | X | | X | |
-| P3 | | | X | X | X | | | X | | X | |
-| P4 | | | | X | | | | X | | | |
-| P5 | | | | | | X | | | | | X |
-| P6 | | | | | | | X | | X | | |
-| P7 | | | | | | X | X | | X | | X |
-| T1 | X | X | X | X | X | X | X | X | | X | X |
-| T2 | | | | | | | | | | X | |
-| T3 | X | X | X | X | X | X | X | X | | X | X |
-| T4 | | X | | X | | | | | | | X |
-| T5 | | X | | X | | | | | | X | X |
-| T6 | X | X | X | X | X | X | X | X | | X | X |
-| T7 | | | | X | | | | X | | | |
-| T8 | | | | | | | | | X | | |
-| T9 | | | | | | | X | | | | |
-| T10 | X | X | X | X | X | | | X | | X | |
-| T11 | | | | | | X | X | | X | | X |
-| T12 | X | X | X | X | X | X | X | X | | X | X |
-| T13 | X | X | X | X | X | X | X | X | | X | X |
-| T14 | | | | X | | | | | | | |
-| T15 | | | | X | X | | | X | | | |
-| T16 | | | | X | | | | X | | | |
-| T17 | X | X | X | X | X | X | X | X | | X | X |
-| T18 | | | | | | | | X | | | |
-| T19 | | X | | X | | | | | | X | |
-| T20 | X | X | X | X | X | | | X | | X | |
-| T21 | | | X | X | | | X | | | X | |
-| T22 | X | X | X | X | X | | | | | X | |
-| T23 | | | X | X | X | | | X | | X | |
-| T24 | | | | X | | | | | | | |
-| T25 | | | | | | X | | | | | X |
-| T26 | | | | | | | X | | X | | |
+| Item | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 | S10 | S11 | S12 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| J1 | X | | | | X | | | | | | | |
+| J2 | | X | | X | | | | | | X | | |
+| J3 | | | X | X | X | | | | | X | | X |
+| A1 | | | | X | | | | X | | | | X |
+| A2 | | | | | X | | | | | | | |
+| E1 | | | | | | X | | | | | X | |
+| E2 | | | | | | | X | | X | | | |
+| P1 | X | X | X | X | X | X | X | X | X | X | X | X |
+| P2 | X | X | X | X | X | | | X | | X | | X |
+| P3 | | | X | X | X | | | X | | X | | X |
+| P4 | | | | X | | | | X | | | | X |
+| P5 | | | | | | X | | | | | X | |
+| P6 | | | | | | | X | | X | | | |
+| P7 | | | | | | X | X | | X | | X | |
+| T1 | X | X | X | X | X | X | X | X | | X | X | X |
+| T2 | | | | | | | | | | X | | |
+| T3 | X | X | X | X | X | X | X | X | | X | X | X |
+| T4 | | X | | X | | | | | | | X | |
+| T5 | | X | | X | | | | | | X | X | |
+| T6 | X | X | X | X | X | X | X | X | | X | X | X |
+| T7 | | | | X | | | | X | | | | X |
+| T8 | | | | | | | | | X | | | |
+| T9 | | | | | | | X | | | | | |
+| T10 | X | X | X | X | X | | | X | | X | | X |
+| T11 | | | | | | X | X | | X | | X | |
+| T12 | X | X | X | X | X | X | X | X | | X | X | X |
+| T13 | X | X | X | X | X | X | X | X | | X | X | X |
+| T14 | | | | X | | | | | | | | |
+| T15 | | | | X | X | | | X | | | | X |
+| T16 | | | | X | | | | X | | | | X |
+| T17 | X | X | X | X | X | X | X | X | | X | X | X |
+| T18 | | | | | | | | X | | | | X |
+| T19 | | X | | X | | | | | | X | | |
+| T20 | X | X | X | X | X | | | X | | X | | X |
+| T21 | | | X | X | | | X | | | X | | X |
+| T22 | X | X | X | X | X | | | | | X | | |
+| T23 | | | X | X | X | | | X | | X | | X |
+| T24 | | | | X | | | | | | | | X |
+| T25 | | | | | | X | | | | | X | |
+| T26 | | | | | | | X | | X | | | |
 
 > The rows for S4, S5 and S8 were worked out by hand from M1 and M2. The
 > `derive-expected-log` session must confirm them, citing the transition
@@ -151,8 +158,8 @@ the scenario challenges the property and the test checks it on the log
 
 *Draft.*
 - `tests/test_scenarios.py` holds one parametrized test, which runs every
-  `scenarios/*.txt` that has an `*.expected.txt` next to it. For each scenario
-  it:
+  `scenarios/*.txt`. A scenario with no `*.expected.txt` next to it fails,
+  naming the file, rather than being skipped. For each scenario it:
   1. parses the file (`tests/scenario_runner.py`);
   2. creates a run context (clock, event log, stop flag);
   3. starts the system with every time divided by the speed factor
@@ -166,9 +173,13 @@ the scenario challenges the property and the test checks it on the log
      its exit code is not 0;
   8. runs the whole-log checks for P1 (never both green), P2 (no
      `Light(Green)` while the count of entries, `CarIn` or `Violation`, minus
-     `CarOut` is above 0), P6 (every `Violation` is followed by
-     `LaneOut(Alarm)`, with no `Light(Green)` in between) and P7 (no
-     `Light(Green)` after `LaneOut(Alarm)`).
+     `CarOut` is above 0), P6 (every `In(X, Entered)` while X is red, logged
+     before `LaneOut(AllRed(X))`, is reported by X as `Violation`; from the
+     first entry on red, or `Violation`, to `LaneOut(Alarm)` no light turns
+     green, and the alarm does follow) and P7 (no `Light(Green)` after
+     `LaneOut(Alarm)`). An entry on red logged after `LaneOut(AllRed(X))` is
+     not required to be reported: X may already be in `Alarm` (D10). The
+     checks have their own tests (`tests/test_log_checks.py`).
 - `REPEAT=n` runs every scenario n times. CI runs `REPEAT=10` for S5, as
   criterion 4 requires.
 - The comparison is never reimplemented in the tests: tracecheck is the only

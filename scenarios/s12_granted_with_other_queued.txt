@@ -1,0 +1,4 @@
+# S12: east granted while west is already queued, a car stalled at east (A1, P1, P2, P3, P4 both bounds from E's own green; T24 with a stalled car)
+car 1 at 0 from w                # W green at once; drives in at 2000, W releases; drain until 12500
+car 2 at 5000 from e stall       # E requests while draining: first in the queue; never drives in
+car 3 at 7000 from w             # W requests while draining: queued behind E
