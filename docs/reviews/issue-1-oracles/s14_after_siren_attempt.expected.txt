@@ -2,11 +2,17 @@
 # Derived blindly from SPEC.md (contract commit 39c5aae), TEST.md S14 input/gates, tracecheck/README.md,
 #   and coordinator clarification confirming SPEC Table 4 canonical sneaks spelling LaneIn(Entered(E, unreported)).
 # Inputs: car 1 at 0 from w; car 2 at 500 from e sneaks (cross=10500, headway=2000).
-# Causal gates (TEST.md S14):
+# Causal gates (TEST.md S14; every gate has a bounded timeout and fails loudly):
 #   1. grant_ready: W holds between Granted(W) receipt and T3 Out(W, RequestGreen) so AllRed(W) cannot displace it; E sneaks after grant_ready.
-#   2. siren_enqueued: W is released only after Alarm is enqueued to siren (following Light(Red) and AllRed dispatches, and after LaneOut(Alarm) is logged per D9).
-#   3. dequeue_confirmed: separate bounded observer confirms C dequeues LaneIn(RequestGreen(W)) in Alarm with no outputs.
+#   2. siren_enqueued: W is released only after Alarm is successfully enqueued
+#      to the siren, following Light(Red) and AllRed dispatches and LaneOut(Alarm)
+#      logging under D9. This observes enqueue, not hardware acknowledgement.
+#   3. dequeue_confirmed: a separate bounded observer confirms C dequeues
+#      LaneIn(RequestGreen(W)) after entering Alarm and produces no activation output.
 #   4. Runner exit Exited(W) is explicitly gated after dequeue_confirmed (using the gated case; no interleaving before dequeue_confirmed).
+# T26 is one M2 state-machine transition: M2 processes no other input while it
+# dispatches the shutdown outputs. The test observes successful queue operations,
+# but does not require physical hardware acknowledgements.
 # Transitions exercised: T1, T3, T11 (W/E on AllRed, unlogged), T12, T26; ignored in Alarm (D5, D10): RequestGreen(W), Exited(W).
 # Exact end-of-log check (no trailing '...'): proves M2 dequeues RequestGreen(W) in Alarm and produces no extra outputs.
 
@@ -22,7 +28,7 @@ LaneOut(Light(W, Red))                              # T26
 LaneOut(Light(E, Red))                              # T26
 LaneOut(AllRed(W))                                  # T26
 LaneOut(AllRed(E))                                  # T26
-LaneOut(Alarm)                                      # T26 (dispatches Light(Red), AllRed, Alarm; gate 2 siren_enqueued releases W after Alarm enqueue)
-Out(W, RequestGreen)                                # T3 (W: Requesting -> Activating, emitted after siren_enqueued before W reads AllRed(W) -> T11 Alarm)
-LaneIn(RequestGreen(W))                             # D5, D10, P2, P7: M2 dequeues RequestGreen(W) in Alarm and ignores it (no outputs); gate 3 (dequeue_confirmed)
-LaneIn(Exited(W))                                   # D5, D10: runner exit gated after dequeue_confirmed (gate 4); ignored in Alarm (n frozen, no outputs)
+LaneOut(Alarm)                                      # T26 commits Alarm, then dispatches Light(Red), AllRed and Alarm; gate 2 releases W after successful Alarm enqueue
+Out(W, RequestGreen)                                # T3; W emits the outstanding-grant attempt after siren_enqueued and before processing AllRed(W) -> T11 Alarm
+LaneIn(RequestGreen(W))                             # D5, D10, P2, P7: M2 dequeues this request after entering Alarm and ignores it (no outputs); gate 3 confirms receipt
+LaneIn(Exited(W))                                   # D5, D10: exit is gated after gate 3; ignored in Alarm (occupancy frozen, no outputs)
