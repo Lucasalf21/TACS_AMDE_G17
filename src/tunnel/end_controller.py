@@ -13,6 +13,7 @@ from tunnel.hardware import HardwareInput
 from tunnel.inbox import POLL, receive, send
 from tunnel.messages import (
     CarEntered,
+    Color,
     End,
     EndAction,
     EndInput,
@@ -60,7 +61,7 @@ def step(  # noqa: PLR0911, PLR0912
         case EndPhase.ACTIVATING, Sensor.CAR_WAITING:
             # Implements: T3a
             return EndState(EndPhase.ACTIVATING, state.waiting + 1), []
-        case EndPhase.ACTIVATING, LightApplied(color=_color):
+        case EndPhase.ACTIVATING, LightApplied(Color.GREEN):
             # Implements: T3b
             return EndState(EndPhase.GREEN, state.waiting), []
         case EndPhase.GREEN, Sensor.CAR_WAITING:
@@ -87,7 +88,7 @@ def step(  # noqa: PLR0911, PLR0912
         case EndPhase.RELEASING, CarEntered(reported=False):
             # Implements: T7c
             return state, []
-        case EndPhase.RELEASING, LightApplied(color=_color):
+        case EndPhase.RELEASING, LightApplied(Color.RED):
             if state.waiting == 0:
                 # Implements: T8a
                 return EndState(EndPhase.IDLE, 0), []
