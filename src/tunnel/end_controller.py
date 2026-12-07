@@ -12,14 +12,15 @@ from typing import assert_never
 from tunnel.hardware import HardwareInput
 from tunnel.inbox import POLL, receive, send
 from tunnel.messages import (
-    Color,
+    CarEntered,
     End,
     EndAction,
     EndInput,
     EndReport,
     FromEnd,
     LaneCommand,
-    Light,
+    LaneInput,
+    LightApplied,
     Sensor,
 )
 from tunnel.run_context import RunContext
@@ -28,7 +29,9 @@ from tunnel.run_context import RunContext
 class EndPhase(Enum):
     IDLE = auto()
     REQUESTING = auto()
+    ACTIVATING = auto()
     GREEN = auto()
+    RELEASING = auto()
     ALARM = auto()
 
 
@@ -36,11 +39,12 @@ class EndPhase(Enum):
 class EndState:
     phase: EndPhase = EndPhase.IDLE
     waiting: int = 0
-    """Cars at this end's stop line that have not entered yet (M1 invariant:
-    >= 1 in Requesting and Green, 0 in Idle)."""
+    """Cars at this end's stop line that have not entered yet."""
 
 
-def step(state: EndState, message: EndInput) -> tuple[EndState, list[EndAction]]:  # noqa: PLR0911
+def step(  # noqa: PLR0911, PLR0912
+    state: EndState, message: EndInput
+) -> tuple[EndState, list[EndAction]]:
     """M1's decision function: no I/O, threads, clock or logging (D4).
     One `case` and one `return` per transition, so it reads against Figure 5."""
     match state.phase, message:
@@ -52,33 +56,53 @@ def step(state: EndState, message: EndInput) -> tuple[EndState, list[EndAction]]
             return EndState(EndPhase.REQUESTING, state.waiting + 1), []
         case EndPhase.REQUESTING, LaneCommand.GRANTED:
             # Implements: T3
-            return EndState(EndPhase.GREEN, state.waiting), [Light(Color.GREEN)]
+            return EndState(EndPhase.ACTIVATING, state.waiting), [EndReport.REQUEST_GREEN]
+        case EndPhase.ACTIVATING, Sensor.CAR_WAITING:
+            # Implements: T3a
+            return EndState(EndPhase.ACTIVATING, state.waiting + 1), []
+        case EndPhase.ACTIVATING, LightApplied(color=_color):
+            # Implements: T3b
+            return EndState(EndPhase.GREEN, state.waiting), []
         case EndPhase.GREEN, Sensor.CAR_WAITING:
             # Implements: T4
             return EndState(EndPhase.GREEN, state.waiting + 1), []
-        case EndPhase.GREEN, Sensor.ENTERED if state.waiting > 1:
+        case EndPhase.GREEN, CarEntered(reported=True) if state.waiting > 1:
             # Implements: T5
-            return EndState(EndPhase.GREEN, state.waiting - 1), [EndReport.CAR_IN]
-        case EndPhase.GREEN, Sensor.ENTERED if state.waiting == 1:
-            # Implements: T6, D8
-            actions: list[EndAction] = [EndReport.CAR_IN, Light(Color.RED), EndReport.RELEASED]
-            return EndState(EndPhase.IDLE, 0), actions
+            return EndState(EndPhase.GREEN, state.waiting - 1), []
+        case EndPhase.GREEN, CarEntered(reported=False):
+            # Implements: T5a
+            return state, []
+        case EndPhase.GREEN, CarEntered(reported=True) if state.waiting == 1:
+            # Implements: T6
+            return EndState(EndPhase.RELEASING, 0), [EndReport.REQUEST_RELEASE]
         case EndPhase.GREEN, LaneCommand.REVOKE:
-            # Implements: T7, D3 (waiting is unchanged: the cars still at the stop line ask again)
-            actions = [Light(Color.RED), EndReport.RELEASED, EndReport.REQUEST]
-            return EndState(EndPhase.REQUESTING, state.waiting), actions
-        case EndPhase.IDLE, Sensor.ENTERED:
-            # Implements: T8, P6, D12 (a car the waiting sensor missed drove in on red)
-            return state, [EndReport.VIOLATION]
-        case EndPhase.REQUESTING, Sensor.ENTERED:
-            # Implements: T9, P6, D12 (a waiting car drove in on red)
-            return state, [EndReport.VIOLATION]
-        case EndPhase.IDLE | EndPhase.REQUESTING | EndPhase.GREEN, LaneCommand.ALL_RED:
+            # Implements: T7
+            return EndState(EndPhase.RELEASING, state.waiting), [EndReport.REQUEST_RELEASE]
+        case EndPhase.RELEASING, Sensor.CAR_WAITING:
+            # Implements: T7a
+            return EndState(EndPhase.RELEASING, state.waiting + 1), []
+        case EndPhase.RELEASING, CarEntered(reported=True) if state.waiting > 0:
+            # Implements: T7b
+            return EndState(EndPhase.RELEASING, state.waiting - 1), []
+        case EndPhase.RELEASING, CarEntered(reported=False):
+            # Implements: T7c
+            return state, []
+        case EndPhase.RELEASING, LightApplied(color=_color):
+            if state.waiting == 0:
+                # Implements: T8a
+                return EndState(EndPhase.IDLE, 0), []
+            # Implements: T8b
+            return EndState(EndPhase.REQUESTING, state.waiting), [EndReport.REQUEST]
+        case (
+            EndPhase.IDLE
+            | EndPhase.REQUESTING
+            | EndPhase.ACTIVATING
+            | EndPhase.GREEN
+            | EndPhase.RELEASING,
+            LaneCommand.ALL_RED,
+        ):
             # Implements: T11, D10 (latched: Alarm ignores every message)
-            return EndState(EndPhase.ALARM, state.waiting), [Light(Color.RED)]
-        case EndPhase.IDLE | EndPhase.REQUESTING | EndPhase.GREEN, Sensor.EXITED:
-            # Implements: T10 (internal transition of Operating)
-            return state, [EndReport.CAR_OUT]
+            return EndState(EndPhase.ALARM, state.waiting), []
         case _:
             # Ignored (D5): logged by the thread, no output, no change of state.
             return state, []
@@ -94,7 +118,7 @@ class EndController:
         end: End,
         inbox: "queue.Queue[EndInput]",
         hardware: "queue.Queue[HardwareInput]",
-        coordinator: "queue.Queue[FromEnd]",
+        coordinator: "queue.Queue[LaneInput]",
         context: RunContext,
     ) -> None:
         self._end = end
@@ -116,8 +140,6 @@ class EndController:
                 self._context.log(f"Out({self._end}, {action})")
             for action in actions:
                 match action:
-                    case Light():
-                        send(self._hardware, action)
                     case EndReport():
                         send(self._coordinator, FromEnd(self._end, action))
                     case _:

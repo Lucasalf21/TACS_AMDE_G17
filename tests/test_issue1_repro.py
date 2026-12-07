@@ -43,6 +43,7 @@ from tunnel.messages import (
     EndReport,
     FromEnd,
     LaneCommand,
+    LaneInput,
     Light,
     Sensor,
     SirenCommand,
@@ -102,7 +103,7 @@ class _WatchedInbox[T](queue.Queue[T]):
 @dataclass(frozen=True)
 class _Rig:
     context: RunContext
-    lane_inbox: _WatchedInbox[FromEnd]
+    lane_inbox: _WatchedInbox[LaneInput]
     w_inbox: _WatchedInbox[EndInput]
     e_inbox: _WatchedInbox[EndInput]
     w_hw_inbox: _WatchedInbox[HardwareInput]
@@ -127,9 +128,11 @@ def _guarded(context: RunContext, name: str, run: Callable[[], None]) -> threadi
 def _start_rig(*, green_before_alarm: bool) -> _Rig:
     context = RunContext()
     hold_violation = (
-        (lambda m: m == FromEnd(End.E, EndReport.VIOLATION)) if green_before_alarm else None
+        (lambda m: isinstance(m, FromEnd) and m == FromEnd(End.E, EndReport.VIOLATION))
+        if green_before_alarm
+        else None
     )
-    lane_inbox = _WatchedInbox[FromEnd](context.stop, hold_predicate=hold_violation)
+    lane_inbox = _WatchedInbox[LaneInput](context.stop, hold_predicate=hold_violation)
     w_inbox = _WatchedInbox[EndInput](
         context.stop, hold_predicate=lambda m: m == LaneCommand.GRANTED
     )
@@ -139,7 +142,12 @@ def _start_rig(*, green_before_alarm: bool) -> _Rig:
     siren_inbox = _WatchedInbox[SirenCommand](context.stop)
 
     coordinator = LaneCoordinator(
-        Times(), lane_inbox, {End.W: w_inbox, End.E: e_inbox}, siren_inbox, context
+        Times(),
+        lane_inbox,
+        {End.W: w_inbox, End.E: e_inbox},
+        {End.W: w_hw_inbox, End.E: e_hw_inbox},
+        siren_inbox,
+        context,
     )
     west = EndController(End.W, w_inbox, w_hw_inbox, lane_inbox, context)
     east = EndController(End.E, e_inbox, e_hw_inbox, lane_inbox, context)
