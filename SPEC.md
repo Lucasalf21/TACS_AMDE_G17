@@ -477,9 +477,8 @@ Times in the log are in milliseconds, in real time (§2.2: `CROSS_TIMEOUT` = 20 
 
 ### 3.2 Main scenario with internal interactions (S1)
 
-One car crosses from west to
-east with the tunnel empty (J1). Note: `scenarios/s1_main.expected.txt`
-remains at the v1 baseline until Issue #2 updates the code and expected logs.
+One car crosses from west to east with the tunnel empty (J1). The final
+expected log is maintained in `scenarios/s1_main.expected.txt`.
 
 ```mermaid
 sequenceDiagram
@@ -524,7 +523,7 @@ contract. `W` asks for green (`RequestGreen`), `C` commits `Light(W, Green)`
 and receives `Entered(W)`/`Exited(E)` directly, and `C` applies `Light(W, Red)`
 before releasing `holder`.*
 
-Illustrative Issue #2 log of S1, as it follows from Figure 4:
+Final S1 log shape, as it follows from Figure 4:
 
 ```text
 In(W, CarWaiting)
