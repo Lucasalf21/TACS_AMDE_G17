@@ -85,8 +85,9 @@ transitions that no earlier scenario covers.
 | S12 | *Planned (Issue #2):* Normal grant control and handover with queued request | `car 1 at 0 from w`, `car 2 at 5000 from e`, `car 3 at 11500 from w` | W granted, sends `RequestGreen`, M2 commits `Light(W, Green)`; E and W queue while draining (`LaneIn(Request(E))` and `LaneIn(Request(W))` before `12500` exit, `1000` ms margin); on `12500` exit, E gets `Granted(E)`, sends `RequestGreen(E)`, M2 commits `Light(E, Green)` and starts `MAX_GREEN` at `Light(E, Green)` (W already queued); E applies `Red` before releasing `holder`, then W gets green after E drains (`25000`) | J3, P1, P2, P3, P4 | — (exercised via migrated S1: T3b, T8a, T12a) |
 | S13 | *Planned (Issue #2):* Before-siren activation attempt during atomic shutdown | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (causal gates: `grant_ready`, `shutdown_prefix_logged`, `enqueue_confirmed`, `dequeue_confirmed`) | `W` reaches `grant_ready`; East entry causally follows `grant_ready` (`500` ms nominal); M2 pauses after `LaneOut(AllRed(E))` (outside log lock, before `LaneOut(Alarm)` and dispatch); `W` sends `Out(W, RequestGreen)` and `enqueue_confirmed` proves M2 inbox enqueue before `LaneOut(Alarm)` is logged and reds/`AllRed`/siren are dispatched; `dequeue_confirmed` proves M2 dequeues `LaneIn(RequestGreen(W))` in `Alarm` and ignores it | E2, P1, P2, P6, P7 | `RequestGreen` queued before siren, ignored in `Alarm` |
 | S14 | *Planned (Issue #2):* After-siren activation attempt with outstanding `Granted(W)` | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (causal gates: `grant_ready`, `siren_enqueued`, `dequeue_confirmed`) | Same W waiter / E runner setup: `W` holds at `grant_ready` (between `Granted(W)` and `T3` output, so `AllRed(W)` cannot displace it); East entry causally follows `grant_ready`; `W` is released only on `siren_enqueued` (after all other shutdown dispatches); separate bounded observer confirms `dequeue_confirmed` (`LaneIn(RequestGreen(W))` in `Alarm`) | E2, P1, P2, P6, P7 | `RequestGreen` emitted after siren, ignored in `Alarm` |
+| S15 | East granted while west is already queued, a car stalled at east (issue #3) | `car 1 at 0 from w`, `car 2 at 5000 from e stall`, `car 3 at 7000 from w` | E and W both queue while the lane drains; at 12500 E is granted with W still queued (T24); car 2 never drives in, so E stays green until revoked, `MAX_GREEN` after the later of W's request and E's own `Light(Green)`, and not before; W green, car 3 crosses; E green again after it has left. `MAX_GREEN` starts at E's `Light(E, Green)` (T12a), not at the grant | A1, J3, P1, P2, P3, P4 (both bounds, from E's green) | — |
 
-Across S1–S14, all reachable baseline transitions (with retired v1 `T8`–`T10`
+Across S1–S15, all reachable baseline transitions (with retired v1 `T8`–`T10`
 mapped to M2 `T26` and `T14`/`T19`/`T20`) and Issue #1 deltas `T3b`, `T8a`,
 `T8b`, `T12a`, `T17c`, and `T18c` are covered when Issue #2 runs. Defensive
 transitions (`T3a`, `T5a`, `T7a`–`T7c`, `T16b` unreachable under the two-end
@@ -191,6 +192,23 @@ These blocks are self-contained inputs for the `derive-expected-log` oracle
 - **S11** is a regression scenario for a gap found in the review of T25: with
   more than one car inside, the alarm must stop every cross deadline, not only
   the one that fired (SPEC §3.3, notes on M2).
+- **S15** was added for issue #3 (first numbered S12, renumbered because
+  S12–S14 are Issue #2's): in S4 and S8 the `MAX_GREEN` timer starts at the
+  other end's request, after the green end's `Light(Green)`, and in S4 the
+  second green end releases early. Only T24 grants an end while the other is
+  already queued, so only here does P4's lower bound count from the green
+  end's own `Light(Green)`. Deriving its expected log showed that the v1 T24
+  started the timer with the grant, before that green; the Issue #1 contract
+  now starts it at applied green (D14, `T12a`). tracecheck's `after` has no
+  tolerance, so the test sees any gap. S15 meets the gap only by normal
+  timing; `tests/test_issue3_max_green.py` makes it repeatable: decision-
+  function tests for T24 (no timer with the grant) and T12a (timer with the
+  green), and thread tests whose run context moves the clock forward just
+  before a chosen line is logged (a slow grant; slow logging of
+  `Light(E, Green)` or of `LaneIn(Request(W))`, T15), checking both P4
+  bounds on the log. The slow-logging cases failed (E red ~200 ms early)
+  until the green timer's epoch was taken after logging (SPEC §2.2, P4
+  overlap epoch).
 
 ### Traceability matrix
 
@@ -198,56 +216,56 @@ These blocks are self-contained inputs for the `derive-expected-log` oracle
 the scenario challenges the property and the test checks it on the log
 (P1, P2, P6 and P7 are also checked over every whole log).
 
-| Item | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 | S10 | S11 | S12 | S13 | S14 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| J1 | X | | | | X | | | | | | | | | |
-| J2 | | X | | X | | | | | | X | | | | |
-| J3 | | | X | X | X | | | | | X | | X | | |
-| A1 | | | | X | | | | X | | | | | | |
-| A2 | | | | | X | | | | | | | | | |
-| E1 | | | | | | X | | | | | X | | | |
-| E2 | | | | | | | X | | X | | | | X | X |
-| P1 | | | X | X | X | | | X | | X | | X | X | X |
-| P2 | X | X | X | X | X | | | X | | X | | X | X | X |
-| P3 | | | X | X | X | | | X | | X | | X | | |
-| P4 | | | | X | | | | X | | | | X | | |
-| P5 | | | | | | X | | | | | X | | | |
-| P6 | | | | | | | X | | X | | | | X | X |
-| P7 | | | | | | X | X | | X | | X | | X | X |
-| T1 | X | X | X | X | X | X | X | X | | X | X | X | X | X |
-| T2 | | | | | | | | | | X | | | | |
-| T3 | X | X | X | X | X | X | X | X | | X | X | X | X | X |
-| T3a | | | | | | | | | | | | | | |
-| T3b | X | X | X | X | X | X | X | X | | X | X | X | | |
-| T4 | | X | | X | | | | | | | X | | | |
-| T5 | | X | | X | | | | | | X | X | | | |
-| T6 | X | X | X | X | X | X | X | X | | X | | X | | |
-| T7 | | | | X | | | | X | | | | | | |
-| T7a–c | | | | | | | | | | | | | | |
-| T8a | X | X | X | X | X | X | X | X | | X | | X | | |
-| T8b | | | | X | | | | X | | | | | | |
-| T11 | | | | | | X | X | | X | | X | | X | X |
-| T12 | X | X | X | X | X | X | X | X | | X | X | X | X | X |
-| T12a | X | X | X | X | X | X | X | X | | X | X | X | | |
-| T12b | | | | | C | | | C | | | | | | |
-| T13 | X | X | X | X | X | X | X | X | | X | X | X | | |
-| T14 | | | | X | | | | | | | | | | |
-| T15 | | | | X | C | | | C | | | | | | |
-| T16 | | | | X | | | | X | | | | | | |
-| T16a | | | | C | | | | | | | | | | |
-| T16b | | | | | | | | | | | | | | |
-| T17 | X | X | X | X | X | X | X | X | | X | | X | | |
-| T17c | | | | X | | | | | | | | | | |
-| T18 | | | | | | | | | | | | | | |
-| T18c | | | | | | | | X | | | | | | |
-| T19 | | X | | X | | | | | | X | | | | |
-| T20 | X | X | X | X | X | | | X | | X | | X | | |
-| T21 | | | X | X | C | | X | | | X | | X | | |
-| T22 | X | X | X | X | X | | | | | X | | X | | |
-| T23 | | | X | X | X | | | X | | X | | X | | |
-| T24 | | | | X | | | | | | | | X | | |
-| T25 | | | | | | X | | | | | X | | | |
-| T26 | | | | | | | X | | X | | | | X | X |
+| Item | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 | S10 | S11 | S12 | S13 | S14 | S15 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| J1 | X | | | | X | | | | | | | | | | |
+| J2 | | X | | X | | | | | | X | | | | | |
+| J3 | | | X | X | X | | | | | X | | X | | | X |
+| A1 | | | | X | | | | X | | | | | | | X |
+| A2 | | | | | X | | | | | | | | | | |
+| E1 | | | | | | X | | | | | X | | | | |
+| E2 | | | | | | | X | | X | | | | X | X | |
+| P1 | | | X | X | X | | | X | | X | | X | X | X | X |
+| P2 | X | X | X | X | X | | | X | | X | | X | X | X | X |
+| P3 | | | X | X | X | | | X | | X | | X | | | X |
+| P4 | | | | X | | | | X | | | | X | | | X |
+| P5 | | | | | | X | | | | | X | | | | |
+| P6 | | | | | | | X | | X | | | | X | X | |
+| P7 | | | | | | X | X | | X | | X | | X | X | |
+| T1 | X | X | X | X | X | X | X | X | | X | X | X | X | X | X |
+| T2 | | | | | | | | | | X | | | | | |
+| T3 | X | X | X | X | X | X | X | X | | X | X | X | X | X | X |
+| T3a | | | | | | | | | | | | | | | |
+| T3b | X | X | X | X | X | X | X | X | | X | X | X | | | X |
+| T4 | | X | | X | | | | | | | X | | | | |
+| T5 | | X | | X | | | | | | X | X | | | | |
+| T6 | X | X | X | X | X | X | X | X | | X | | X | | | X |
+| T7 | | | | X | | | | X | | | | | | | X |
+| T7a–c | | | | | | | | | | | | | | | |
+| T8a | X | X | X | X | X | X | X | X | | X | | X | | | X |
+| T8b | | | | X | | | | X | | | | | | | X |
+| T11 | | | | | | X | X | | X | | X | | X | X | |
+| T12 | X | X | X | X | X | X | X | X | | X | X | X | X | X | X |
+| T12a | X | X | X | X | X | X | X | X | | X | X | X | | | X |
+| T12b | | | | | C | | | C | | | | | | | C |
+| T13 | X | X | X | X | X | X | X | X | | X | X | X | | | X |
+| T14 | | | | X | | | | | | | | | | | |
+| T15 | | | | X | C | | | C | | | | | | | C |
+| T16 | | | | X | | | | X | | | | | | | X |
+| T16a | | | | C | | | | | | | | | | | |
+| T16b | | | | | | | | | | | | | | | |
+| T17 | X | X | X | X | X | X | X | X | | X | | X | | | X |
+| T17c | | | | X | | | | | | | | | | | |
+| T18 | | | | | | | | | | | | | | | |
+| T18c | | | | | | | | X | | | | | | | X |
+| T19 | | X | | X | | | | | | X | | | | | |
+| T20 | X | X | X | X | X | | | X | | X | | X | | | X |
+| T21 | | | X | X | C | | X | | | X | | X | | | X |
+| T22 | X | X | X | X | X | | | | | X | | X | | | |
+| T23 | | | X | X | X | | | X | | X | | X | | | X |
+| T24 | | | | X | | | | | | | | X | | | X |
+| T25 | | | | | | X | | | | | X | | | | |
+| T26 | | | | | | | X | | X | | | | X | X | |
 
 > **Migration & coverage notes (Issue #1 → Issue #2):**
 > - *Planned status:* Coverage for S12–S14 and migrated S1–S11 is **planned**
@@ -276,6 +294,10 @@ the scenario challenges the property and the test checks it on the log
 >   exercises `T5` for both entries and has no `T6`/`T17` release or `T19` exit.
 >   `S6` and `S7` exercise `T8a` on the first West car's normal release before
 >   the fault. `S8` exercises `T18c` (closing release with `n = 0`), not `T18`.
+> - *S15:* its column was mapped from its v1 column as S8's was (v1 `T10`
+>   retired, v1 `T18` → `T18c`, the revoke → `T8b`; `T12b`/`T15` conditional on
+>   whether M2 takes E's refreshed `Request` before or after W's `RequestGreen`);
+>   the `derive-expected-log` session for its migrated expected log confirmed it.
 
 > The rows for S4, S5 and S8 were worked out by hand from M1 and M2. The
 > `derive-expected-log` session must confirm them, citing the transition
@@ -295,8 +317,8 @@ the scenario challenges the property and the test checks it on the log
 
 *Draft.*
 - `tests/test_scenarios.py` holds one parametrized test, which runs every
-  `scenarios/*.txt` that has an `*.expected.txt` next to it. For each scenario
-  it:
+  `scenarios/*.txt`. A scenario with no `*.expected.txt` next to it fails,
+  naming the file, rather than being skipped. For each scenario it:
   1. parses the file (`tests/scenario_runner.py`);
   2. creates a run context (clock, event log, stop flag);
   3. starts the system with every time divided by the speed factor
@@ -308,21 +330,23 @@ the scenario challenges the property and the test checks it on the log
      (`Out(W, Request)   # 0 ms`);
   7. runs `tracecheck/tracecheck.py --slack 1000` on the pair, and fails if
      its exit code is not 0;
-  8. runs the whole-log checks (in Issue #2, replaying M2's projected events
-     to reconstruct `Operating` modeled lights `light_W`/`light_E`,
-     `expected_exit`, occupancy `n`, and `alarm_latched` across the whole log)
-     for P1 (never both green), P2 (no `LaneOut(Light(d, Green))` while `n > 0`,
-     counting both `LaneIn(Entered(d))` and `LaneIn(Entered(d, unreported))`
-     **once** each even when classified as `Violation`, decrementing `n`
-     **only** for exits M2 accepts in `Operating` matching `expected_exit`
-     while `n > 0`, and freezing `n` in `Alarm`), P6 (every `LaneIn(Entered(d))`
-     or `LaneIn(Entered(d, unreported))` in `Operating` with `light[d] = Red`
-     is immediately followed **in M2's projected events** by `LaneOut(Violation(d))`
-     and ordered `T26` shutdown outputs before any next M2 input, with no
-     `Light(..., Green)` from that entry onward), and P7 (no `Light(..., Green)`
-     from the start of `T25`/`T26` or `LaneOut(Alarm)` onward). (Omitted-input
-     and atomic-action checks for inputs not projected into the log are
-     additionally verified by Issue #2 transition tests.)
+  8. runs the whole-log checks (`tests/log_checks.py`, with their own tests
+     in `tests/test_log_checks.py`). They replay M2's projected events (the
+     `LaneIn`/`LaneOut` lines; M1's `In`/`Out` lines are skipped) to rebuild
+     the modeled lights `light_W`/`light_E`, `expected_exit`, the occupancy
+     `n` and whether the alarm has latched, and check P1 (never both green),
+     P2 (no `LaneOut(Light(d, Green))` while `n > 0`, counting
+     `LaneIn(Entered(d))` and `LaneIn(Entered(d, unreported))` **once** each
+     even when classified as `Violation`, decrementing `n` **only** for an
+     exit at `expected_exit` while `n > 0` in `Operating`, and freezing `n` in
+     `Alarm`), P6 (every `LaneIn(Entered(d))` or
+     `LaneIn(Entered(d, unreported))` in `Operating` with `light[d] = Red` is
+     followed, among M2's lines, by exactly `T26`'s outputs from
+     `LaneOut(Violation(d))` to `LaneOut(Alarm)`, with no M2 input in between)
+     and P7 (no `LaneOut(Light(..., Green))` from the start of `T25`, its
+     `LaneIn(Timeout(Cross))`, or of `T26`, its entry on red, onward). Inputs
+     not projected into the log and the atomicity of each transition are
+     verified by the Issue #2 transition tests.
 - `REPEAT=n` runs every scenario n times. CI runs `REPEAT=10` for S5, as
   criterion 4 requires.
 - The comparison is never reimplemented in the tests: tracecheck is the only
