@@ -2,88 +2,106 @@
 
 A gap (`...`) in an expected log can hide a violation, so these run over every
 line of every actual log, whatever the scenario.
+
+They replay M2's projected events (`LaneIn`/`LaneOut` lines, TEST.md 3.1 step 8)
+to rebuild what M2 models: both lights, the occupancy `n`, the end an exit is
+expected at, and whether the alarm has latched. M1's own lines (`In`/`Out`) are
+skipped: since issue #2, M2 owns the applied lights and classifies entries.
 """
 
 # Verifies: P1, P2, P6, P7
 
 import re
 
-_LIGHT = re.compile(r"Out\((W|E), Light\((Green|Red)\)\)")
-_REPORTED_IN = re.compile(r"Out\((W|E), (CarIn|Violation)\)")
-_CAR_OUT = re.compile(r"Out\((W|E), CarOut\)")
-_SENSED_ENTRY = re.compile(r"In\((W|E), Entered\)")
-_ALL_RED = re.compile(r"LaneOut\(AllRed\((W|E)\)\)")
+_LIGHT = re.compile(r"LaneOut\(Light\((W|E), (Green|Red)\)\)")
+_ENTERED = re.compile(r"LaneIn\(Entered\((W|E)(?:, unreported)?\)\)")
+_EXITED = re.compile(r"LaneIn\(Exited\((W|E)\)\)")
+_CROSS_TIMEOUT = "LaneIn(Timeout(Cross))"
 _ALARM = "LaneOut(Alarm)"
+_OTHER = {"W": "E", "E": "W"}
+
+
+def _t26_outputs(end: str) -> list[str]:
+    """What M2 must log right after an entry on red, in order (SPEC M2, T26)."""
+    return [
+        f"LaneOut(Violation({end}))",
+        "LaneOut(ClearTimer(Cross))",
+        "LaneOut(StopTimer(MaxGreen))",
+        "LaneOut(Light(W, Red))",
+        "LaneOut(Light(E, Red))",
+        "LaneOut(AllRed(W))",
+        "LaneOut(AllRed(E))",
+        _ALARM,
+    ]
 
 
 class _Checker:
     """Reads a log line by line and collects what breaks P1, P2, P6 or P7.
 
-    P6 starts at the car entering on red (`In(X, Entered)` while X is red), not
-    at the end's report of it. An end is operating until its `AllRed` is logged:
-    the coordinator logs `AllRed` before sending it, so an entry that the end
-    logs earlier was decided in Operating and must be reported (T8, T9). After
-    that the end may be in Alarm, where the entry is ignored (D10)."""
+    P6: an entry at a red end while M2 is operating must be followed, among
+    M2's lines, by exactly T26's outputs, with no M2 input in between (T26 is
+    one atomic transition). P7 starts with the transition that latches the
+    alarm (T25 or T26), not only at `LaneOut(Alarm)`."""
 
     def __init__(self) -> None:
         self.violations: list[str] = []
         self.lights = {"W": "Red", "E": "Red"}
-        self.inside = 0  # CarIn or Violation minus CarOut; a ghost exit is ignored, as in M2
-        self.alarm = False
-        self.operating = {"W": True, "E": True}
-        self.unreported: dict[str, list[int]] = {"W": [], "E": []}  # red entries, no Violation yet
-        self.on_red: int | None = None  # first entry on red not yet followed by the alarm
+        self.n = 0  # cars inside as M2 counts them; frozen once the alarm latches
+        self.expected_exit: str | None = None
+        self.alarm = False  # from the start of T25/T26
+        self.t26: list[str] = []  # T26 outputs still due
+        self.t26_from = 0  # line of the entry on red
 
     def line(self, number: int, text: str) -> None:
-        if m := _SENSED_ENTRY.fullmatch(text):
-            self._sensed_entry(number, m.group(1))
-        elif m := _REPORTED_IN.fullmatch(text):
-            self._reported_in(number, m.group(1), violation=m.group(2) == "Violation")
-        elif _CAR_OUT.fullmatch(text):
-            self.inside = max(0, self.inside - 1)
-        elif m := _ALL_RED.fullmatch(text):
-            self.operating[m.group(1)] = False
-        elif text == _ALARM:
-            self.alarm = True
-            self.on_red = None
-        elif m := _LIGHT.fullmatch(text):
-            self.lights[m.group(1)] = m.group(2)
-            if m.group(2) == "Green":
-                self._green(number, text)
+        if not text.startswith("Lane"):
+            return  # not M2's projection
+        if self.t26:
+            self._t26_step(number, text)
+        if m := _LIGHT.fullmatch(text):
+            self._light(number, m.group(1), m.group(2), text)
+        elif self.alarm:
+            return  # every input is ignored in Alarm (D5, D10): n stays frozen
+        elif m := _ENTERED.fullmatch(text):
+            self._entered(number, m.group(1))
+        elif m := _EXITED.fullmatch(text):
+            if self.n > 0 and m.group(1) == self.expected_exit:
+                self.n -= 1
+        elif text == _CROSS_TIMEOUT:
+            self.alarm = True  # T25
 
-    def _start_p6(self, number: int) -> None:
-        if not self.alarm and self.on_red is None:
-            self.on_red = number
+    def _entered(self, number: int, end: str) -> None:
+        self.n += 1  # counted once, a red-light runner too
+        self.expected_exit = _OTHER[end]
+        if self.lights[end] == "Red":
+            self.alarm = True  # T26
+            self.t26 = _t26_outputs(end)
+            self.t26_from = number
 
-    def _sensed_entry(self, number: int, end: str) -> None:
-        if self.lights[end] == "Red" and self.operating[end]:
-            self.unreported[end].append(number)
-            self._start_p6(number)
-
-    def _reported_in(self, number: int, end: str, *, violation: bool) -> None:
-        self.inside += 1  # P2: a red-light runner is inside the tunnel too
-        if violation:
-            if self.unreported[end]:
-                self.unreported[end].pop(0)
-            self._start_p6(number)
-
-    def _green(self, number: int, text: str) -> None:
-        if self.lights["W"] == self.lights["E"] == "Green":
-            self.violations.append(f"P1, line {number}: both lights green: {text}")
-        if self.inside > 0:
-            self.violations.append(f"P2, line {number}: green with {self.inside} car(s) inside")
-        if self.on_red is not None:
+    def _t26_step(self, number: int, text: str) -> None:
+        due = self.t26.pop(0)
+        if text != due:
             self.violations.append(
-                f"P6, line {number}: green after the entry on red of line {self.on_red}"
+                f"P6, line {number}: entry on red at line {self.t26_from} "
+                f"expects {due}, but the log has {text}"
             )
+            self.t26 = []
+
+    def _light(self, number: int, end: str, color: str, text: str) -> None:
+        self.lights[end] = color
+        if color != "Green":
+            return
+        if self.lights[_OTHER[end]] == "Green":
+            self.violations.append(f"P1, line {number}: both lights green: {text}")
+        if self.n > 0:
+            self.violations.append(f"P2, line {number}: green with {self.n} car(s) inside")
         if self.alarm:
             self.violations.append(f"P7, line {number}: green after the alarm: {text}")
 
     def finish(self) -> list[str]:
-        for end, lines in self.unreported.items():
-            self.violations += [f"P6, line {n}: entry on red at {end}, no Violation" for n in lines]
-        if self.on_red is not None:
-            self.violations.append(f"P6, line {self.on_red}: entry on red with no alarm after it")
+        if self.t26:
+            self.violations.append(
+                f"P6, line {self.t26_from}: entry on red, the log ends before {self.t26[0]}"
+            )
         return self.violations
 
 
