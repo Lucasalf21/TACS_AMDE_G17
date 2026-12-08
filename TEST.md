@@ -200,7 +200,15 @@ These blocks are self-contained inputs for the `derive-expected-log` oracle
   end's own `Light(Green)`. Deriving its expected log showed that the v1 T24
   started the timer with the grant, before that green; the Issue #1 contract
   now starts it at applied green (D14, `T12a`). tracecheck's `after` has no
-  tolerance, so the test sees any gap.
+  tolerance, so the test sees any gap. S15 meets the gap only by normal
+  timing; `tests/test_issue3_max_green.py` makes it repeatable: decision-
+  function tests for T24 (no timer with the grant) and T12a (timer with the
+  green), and thread tests whose run context moves the clock forward just
+  before a chosen line is logged (a slow grant; slow logging of
+  `Light(E, Green)` or of `LaneIn(Request(W))`, T15), checking both P4
+  bounds on the log. The slow-logging cases failed (E red ~200 ms early)
+  until the green timer's epoch was taken after logging (SPEC §2.2, P4
+  overlap epoch).
 
 ### Traceability matrix
 

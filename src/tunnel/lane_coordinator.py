@@ -247,7 +247,8 @@ def _empty(state: LaneState, times: Times) -> Step:
             )
             return held, [ToEnd(d, LaneCommand.GRANTED)]
         case (d, e):
-            # Implements: T24, D3, D7 (e waits in the queue: start MAX_GREEN for it)
+            # Implements: T24, D3, D7, D14 (e waits in the queue; MAX_GREEN starts with
+            # d's green, in T12a, not with the grant)
             held = replace(
                 state, phase=LanePhase.GRANT_PENDING, holder=d, queue=(e,), expected_exit=None
             )
@@ -320,6 +321,9 @@ class LaneCoordinator:
         action_time = self._context.now() if observed_at is None else observed_at
         for action in actions:
             self._context.log(f"LaneOut({action})")
+        # Implements: P4 (SPEC 2.2, P4 overlap epoch; issue #3): the green timer
+        # counts from once the lines P4 is measured from are in the log.
+        logged_at = self._context.now()
         for action in actions:
             match action:
                 case ToEnd(end=end, command=command):
@@ -329,7 +333,8 @@ class LaneCoordinator:
                 case Violation():
                     pass
                 case StartTimer(timer=timer, ms=ms):
-                    self._start_timer(timer, action_time + ms / 1000)
+                    epoch = logged_at if timer is Timer.MAX_GREEN else action_time
+                    self._start_timer(timer, epoch + ms / 1000)
                 case StopTimer(timer=timer):
                     self._stop_timer(timer)
                 case ClearTimer(timer=timer):

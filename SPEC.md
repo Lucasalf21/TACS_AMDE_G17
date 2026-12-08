@@ -160,8 +160,15 @@ intervals (for nominal test scenarios with shorter crossings, TEST.md §2 checks
   the deadline). `t_due = t_entry + CROSS_TIMEOUT` is the common effective
   deadline for both `LaneIn(Timeout(Cross))` and M2's modeled `T25` shutdown.
 - *P4 overlap epoch:* `MAX_GREEN = 30 s` is measured from `t_overlap`, the
-  later of M2's modeled `Light(d, Green)` commitment (`T12a`) and M2's
-  accepted competing `Request` (`T15`), **before** logging or dispatch.
+  later of M2's `Light(d, Green)` commitment (`T12a`) and M2's accepted
+  competing `Request` (`T15`), taken **after** the transition's lines are
+  logged and before dispatch (issue #3). P4 is stated on the log lines
+  `LaneOut(Light(d, Green))` and `LaneIn(Request(other))`, so the epoch must
+  never be earlier than either of them: otherwise the lower bound ("not
+  before `MAX_GREEN`") could fail on the log by the time logging takes, and
+  tracecheck's `after` has no tolerance. Logging delays the deadline only by
+  the time it takes to log one transition, inside `SLACK` for the upper bound.
+  (The cross timer keeps the observation epoch `t_entry` that P5 defines.)
 - *Tie rule & single-timer precedence:* At `now >= t_due`, the deadline wins
   a simultaneous M2 observation (`Timeout(Cross)` fires even if `Exited` is
   also waiting in M2's inbox at `t_due`; a timely exit must be observed
@@ -464,7 +471,7 @@ log follows causality and the expected logs are deterministic.
 | `StopTimer(Cross)` | coordinator → its cross timer | remove the oldest deadline (the car that left) | `LaneOut(StopTimer(Cross))` |
 | `ClearTimer(Cross)` | coordinator → its cross timer | remove every deadline: the alarm has latched, and no car is waited for any more (T25, T26) | `LaneOut(ClearTimer(Cross))` |
 | `Timeout(Cross)` | cross timer → coordinator | the oldest deadline passed: a car is late | `LaneIn(Timeout(Cross))` |
-| `StartTimer(MaxGreen, ms)` | coordinator → its green timer | start `MAX_GREEN` from the P4 overlap epoch (later of modeled `Light(d, Green)` and accepted competing `Request`, not shifted by logging/dispatch) | `LaneOut(StartTimer(MaxGreen, 30000))` |
+| `StartTimer(MaxGreen, ms)` | coordinator → its green timer | start `MAX_GREEN` from the P4 overlap epoch (later of `Light(d, Green)` and accepted competing `Request`, taken once the transition's lines are logged, §2.2) | `LaneOut(StartTimer(MaxGreen, 30000))` |
 | `StopTimer(MaxGreen)` | coordinator → its green timer | stop it; nothing happens if it is not running | `LaneOut(StopTimer(MaxGreen))` |
 | `Timeout(MaxGreen)` | green timer → coordinator | the other end has waited `MAX_GREEN` while applied green holds | `LaneIn(Timeout(MaxGreen))` |
 
@@ -713,8 +720,9 @@ inbox (Issue #2).*
   monotonic clock**: if `now >= next_due`, it **retains the received message**
   in a local pending slot while resolving due timers one at a time, and only
   accepts/logs the retained message if M2 is still `Operating` (or logs/ignores
-  it in `Alarm`). Timer epochs are captured at M2's modeled entry observation
-  (`t_entry`) and P4 overlap (`t_overlap`) before logging or dispatch.
+  it in `Alarm`). The cross timer's epoch is M2's entry observation
+  (`t_entry`), before logging or dispatch; the green timer's epoch
+  (`t_overlap`) is read once the transition's lines are logged (§2.2).
 - **`step` of M2 takes the times** as a third, constant argument, so that
   `StartTimer` carries its duration while the function stays pure.
 - **Logging (D9).** A thread logs all the outputs of a transition, then
