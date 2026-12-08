@@ -1,4 +1,4 @@
-# S12: east granted while west is already queued, a car stalled at east (A1, J3, P1, P2, P3, P4 both bounds from E's own green)
+# S15: east granted while west is already queued, a car stalled at east (A1, J3, P1, P2, P3, P4 both bounds from E's own green)
 # Derived from SPEC.md (Table 4, M1, M2, P2, P3, P4, D3, D5, D7, D8, D9, §2.4 FIFO, §3.4 logging) and
 # TEST.md 3.2 (headway = 2000, cross = 10500, stall: never drives in and blocks the line) and 3.3.
 # Timeline: car 1 is granted at once at W and drives in at 2000 (green at 0 + headway); W releases (T6)

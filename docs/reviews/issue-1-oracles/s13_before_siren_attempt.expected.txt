@@ -1,0 +1,33 @@
+# S13: before-siren activation attempt during atomic shutdown (E2, P1, P2, P6, P7; Issue #1 candidate oracle)
+# Derived blindly from SPEC.md (contract commit 39c5aae), TEST.md S13 input/gates, tracecheck/README.md,
+#   and coordinator clarification confirming SPEC Table 4 canonical sneaks spelling LaneIn(Entered(E, unreported)).
+# Inputs: car 1 at 0 from w; car 2 at 500 from e sneaks (cross=10500, headway=2000).
+# Causal gates (TEST.md S13; every gate has a bounded timeout and fails loudly):
+#   1. grant_ready: W holds after receiving Granted(W) before T3 Out(W, RequestGreen); E sneaks only after grant_ready.
+#   2. shutdown_prefix_logged: T26 pauses after logging LaneOut(AllRed(E)), outside
+#      the log lock, before LaneOut(Alarm) is logged and shutdown outputs are dispatched.
+#      T26 remains one M2 state-machine transition; M2 processes no other input while paused.
+#   3. enqueue_confirmed: W emits Out(W, RequestGreen) and successfully enqueues
+#      RequestGreen(W) to C before M2 resumes T26 and logs LaneOut(Alarm).
+#   4. dequeue_confirmed: a separate bounded observer confirms C dequeues
+#      LaneIn(RequestGreen(W)) after entering Alarm and produces no activation output.
+#   5. Runner exit Exited(W) is explicitly gated after dequeue_confirmed (using the gated case; no interleaving before dequeue_confirmed).
+# Transitions exercised: T1, T3, T11 (W/E on AllRed, unlogged), T12, T26; ignored in Alarm (D5, D10): RequestGreen(W), Exited(W).
+# Exact end-of-log check (no trailing '...'): proves M2 dequeues RequestGreen(W) in Alarm and produces no extra outputs.
+
+In(W, CarWaiting)                                   # car 1 arrives at W (t = 0)
+Out(W, Request)                                     # T1 (W: Idle -> Requesting, waiting = 1)
+LaneIn(Request(W))                                  # M2 dequeues Request(W)
+LaneOut(Granted(W))                                 # T12 (C: Free -> Held.GrantPending, holder = W); W pauses at gate 1 (grant_ready)
+LaneIn(Entered(E, unreported))                      # car 2 sneaks at E after grant_ready (reported=False, SPEC Table 4); light_E = Red
+LaneOut(Violation(E))                               # T26 (C: Operating -> Alarm, n = 1 frozen, light_W = light_E = Red); P6
+LaneOut(ClearTimer(Cross))                          # T26
+LaneOut(StopTimer(MaxGreen))                        # T26
+LaneOut(Light(W, Red))                              # T26
+LaneOut(Light(E, Red))                              # T26
+LaneOut(AllRed(W))                                  # T26
+LaneOut(AllRed(E))                                  # T26; M2 pauses at gate 2 (shutdown_prefix_logged) before LaneOut(Alarm) and dispatch
+Out(W, RequestGreen)                                # T3; gate 3 proves successful enqueue during T26, before Alarm commitment
+LaneOut(Alarm)                                      # T26 resumes after gate 3, commits Alarm, then dispatches Light(Red)/AllRed/Alarm; W/E -> T11 Alarm
+LaneIn(RequestGreen(W))                             # D5, D10, P2, P7: M2 dequeues this request after entering Alarm and ignores it (no outputs); gate 4 confirms receipt
+LaneIn(Exited(W))                                   # D5, D10: exit is gated after gate 4; ignored in Alarm (occupancy frozen, no outputs)

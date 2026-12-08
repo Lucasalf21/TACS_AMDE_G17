@@ -14,7 +14,7 @@ from tunnel.end_controller import EndController
 from tunnel.hardware import Arrive, CarFault, EndHardware, HardwareConfig, HardwareInput, Siren
 from tunnel.inbox import new_inbox, send
 from tunnel.lane_coordinator import LaneCoordinator
-from tunnel.messages import End, EndInput, FromEnd, SirenCommand
+from tunnel.messages import End, EndInput, LaneInput, SirenCommand
 from tunnel.run_context import RunContext
 from tunnel.times import Times
 
@@ -58,19 +58,34 @@ def _guarded(context: RunContext, name: str, run: Callable[[], None]) -> threadi
 
 def start(times: Times, config: HardwareConfig, context: RunContext) -> System:
     # Implements: SPEC.md 3.1 (Figure 3: one thread and one bounded inbox per object), D4, D6
-    lane_inbox: queue.Queue[FromEnd] = new_inbox()
+    lane_inbox: queue.Queue[LaneInput] = new_inbox()
     end_inboxes: dict[End, queue.Queue[EndInput]] = {end: new_inbox() for end in End}
     hardware_inboxes: dict[End, queue.Queue[HardwareInput]] = {end: new_inbox() for end in End}
     siren_inbox: queue.Queue[SirenCommand] = new_inbox()
 
-    coordinator = LaneCoordinator(times, lane_inbox, end_inboxes, siren_inbox, context)
+    coordinator = LaneCoordinator(
+        times,
+        lane_inbox,
+        end_inboxes,
+        hardware_inboxes,
+        siren_inbox,
+        context,
+    )
     siren = Siren(siren_inbox, context)
     ends = {
         end: EndController(end, end_inboxes[end], hardware_inboxes[end], lane_inbox, context)
         for end in End
     }
     hardware = {
-        end: EndHardware(config, hardware_inboxes[end], end_inboxes[end], context) for end in End
+        end: EndHardware(
+            config,
+            hardware_inboxes[end],
+            end_inboxes[end],
+            lane_inbox,
+            end,
+            context,
+        )
+        for end in End
     }
     hardware[End.W].connect(hardware_inboxes[End.E])
     hardware[End.E].connect(hardware_inboxes[End.W])
