@@ -1,14 +1,9 @@
 # Single-lane tunnel controller: test plan
 
-> **Status: Issue #1 grant and alarm safety contract (draft).** Structure
-> follows the airlock worked example's TEST.md. This draft updates the test
-> plan for **Issue #1**, to be implemented in **Issue #2** (and kept separate
-> from **Issue #5**). Existing `scenarios/s1–s11` expected logs are **not**
-> edited here and remain at the v1 baseline until Issue #2; baseline failing
-> evidence for the grant/alarm race is kept separate from this contract.
-> Expected logs are **not** written here: they come from a fresh
-> `derive-expected-log` session that reads only SPEC.md, TEST.md, the
-> scenario inputs, and `tracecheck/README.md`, and are reviewed by us.
+> **Status: final after Issues #1–#4.** This test plan records the accepted
+> scenario oracles, whole-log checks, state-machine reviews and concurrency
+> evidence for the implemented controller. Review evidence is recorded in
+> `docs/reviews/2026-12-08_issue-5-spec-test.md`.
 
 This plan says how the specification in [SPEC.md](SPEC.md) is verified: what
 is tested, and when that is enough (sections 1 and 2), and how the tests are
@@ -19,16 +14,16 @@ messages the system must log, written from the specification.
 
 ## 1. Criteria
 
-*Draft.* The tests are adequate when:
+The tests are adequate when:
 
 1. **Coverage.** The scenarios exercise every journey (J1–J3), every
    alternative and exception flow (A1, A2, E1, E2), and the reachable
    transitions of M1 and M2, as section 2 shows. Defensive race transitions
    (`T3a`, `T5a`, `T7a`–`T7c`, `T16a`, `T16b`) and
-   M1 `T11` / ignored-input conformance are covered by planned Issue #2 unit
-   and transition tests (including a stuck platoon with a pending or
-   simultaneously due `MaxGreen` timer). Coverage marked for S12–S14 and
-   migrated S1–S11 is **planned** until Issue #2 runs.
+   M1 `T11` / ignored-input conformance are covered by the Issue #2 protocol
+   tests and state-machine review (including alarm races and timer cleanup).
+   S12–S14 and migrated S1–S11 are implemented and reviewed; their direct
+   oracles and whole-log checks are part of the final validation.
 2. **Requirements verification.**
    - Every property (P1–P7) is challenged by at least one scenario.
    - The actual logs match the expected logs, time bounds included.
@@ -64,7 +59,7 @@ messages the system must log, written from the specification.
 
 ## 2. Test scenarios
 
-*Draft.* The scenarios are listed in implementation order. Times are in ms of
+The scenarios are listed in implementation order. Times are in ms of
 real (log) time, and inputs are in the format of section 3.3, with the
 defaults `cross = 10500` and `headway = 2000`. "Transitions added" lists the
 transitions that no earlier scenario covers.
@@ -82,9 +77,9 @@ transitions that no earlier scenario covers.
 | S9 | Red-light runner missed by the waiting sensor | `car 1 at 0 from e sneaks` | car 1 enters at an idle red end: `Violation`, alarm, both red | E2, P1, P6, P7 | — (v1 T8 → M2 T26, added in S7) |
 | S10 | Two cars wait at a red end while the lane drains | `car 1 at 0 from e`, `car 2 at 5000 from w`, `car 3 at 7000 from w` | W asks at 5000 and counts car 3 while still red; W green once car 1 has left (12500); both W cars cross under that green (entries at 14500, 16500), W releases after the second | J2, J3, P1, P2, P3 | T2 |
 | S11 | Stuck car with another car behind it (regression: alarm timers) | `car 1 at 0 from w stuck`, `car 2 at 1000 from w` | both cars enter (2000, 4000); car 1 never leaves, so car 2 cannot either; alarm at 22000 (both bounds on timeout and modeled alarm); no further `Timeout(Cross)` for car 2 (its deadline is cleared) | E1, P1, P5 (both bounds), P7 | — |
-| S12 | *Planned (Issue #2):* Normal grant control and handover with queued request | `car 1 at 0 from w`, `car 2 at 5000 from e`, `car 3 at 11500 from w` | W granted, sends `RequestGreen`, M2 commits `Light(W, Green)`; E and W queue while draining (`LaneIn(Request(E))` and `LaneIn(Request(W))` before `12500` exit, `1000` ms margin); on `12500` exit, E gets `Granted(E)`, sends `RequestGreen(E)`, M2 commits `Light(E, Green)` and starts `MAX_GREEN` at `Light(E, Green)` (W already queued); E applies `Red` before releasing `holder`, then W gets green after E drains (`25000`) | J3, P1, P2, P3, P4 | — (exercised via migrated S1: T3b, T8a, T12a) |
-| S13 | *Planned (Issue #2):* Before-siren activation attempt during atomic shutdown | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (causal gates: `grant_ready`, `shutdown_prefix_logged`, `enqueue_confirmed`, `dequeue_confirmed`) | `W` reaches `grant_ready`; East entry causally follows `grant_ready` (`500` ms nominal); M2 pauses after `LaneOut(AllRed(E))` (outside log lock, before `LaneOut(Alarm)` and dispatch); `W` sends `Out(W, RequestGreen)` and `enqueue_confirmed` proves M2 inbox enqueue before `LaneOut(Alarm)` is logged and reds/`AllRed`/siren are dispatched; `dequeue_confirmed` proves M2 dequeues `LaneIn(RequestGreen(W))` in `Alarm` and ignores it | E2, P1, P2, P6, P7 | `RequestGreen` queued before siren, ignored in `Alarm` |
-| S14 | *Planned (Issue #2):* After-siren activation attempt with outstanding `Granted(W)` | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (causal gates: `grant_ready`, `siren_enqueued`, `dequeue_confirmed`) | Same W waiter / E runner setup: `W` holds at `grant_ready` (between `Granted(W)` and `T3` output, so `AllRed(W)` cannot displace it); East entry causally follows `grant_ready`; `W` is released only on `siren_enqueued` (after all other shutdown dispatches); separate bounded observer confirms `dequeue_confirmed` (`LaneIn(RequestGreen(W))` in `Alarm`) | E2, P1, P2, P6, P7 | `RequestGreen` emitted after siren, ignored in `Alarm` |
+| S12 | Normal grant control and handover with queued request | `car 1 at 0 from w`, `car 2 at 5000 from e`, `car 3 at 11500 from w` | W granted, sends `RequestGreen`, M2 commits `Light(W, Green)`; E and W queue while draining (`LaneIn(Request(E))` and `LaneIn(Request(W))` before `12500` exit, `1000` ms margin); on `12500` exit, E gets `Granted(E)`, sends `RequestGreen(E)`, M2 commits `Light(E, Green)` and starts `MAX_GREEN` at `Light(E, Green)` (W already queued); E applies `Red` before releasing `holder`, then W gets green after E drains (`25000`) | J3, P1, P2, P3, P4 | T12–T24; direct oracle and protocol tests |
+| S13 | Before-siren activation attempt during atomic shutdown | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (causal gates: `grant_ready`, `shutdown_prefix_logged`, `enqueue_confirmed`, `dequeue_confirmed`) | `W` reaches `grant_ready`; East entry causally follows `grant_ready` (`500` ms nominal); M2 pauses after `LaneOut(AllRed(E))` (outside log lock, before `LaneOut(Alarm)` and dispatch); `W` sends `Out(W, RequestGreen)` and `enqueue_confirmed` proves M2 inbox enqueue before `LaneOut(Alarm)` is logged and reds/`AllRed`/siren are dispatched; `dequeue_confirmed` proves M2 dequeues `LaneIn(RequestGreen(W))` in `Alarm` and ignores it | E2, P1, P2, P6, P7 | T26 and Alarm rejection; bounded causal test |
+| S14 | After-siren activation attempt with outstanding `Granted(W)` | `car 1 at 0 from w`, `car 2 at 500 from e sneaks` (causal gates: `grant_ready`, `siren_enqueued`, `dequeue_confirmed`) | Same W waiter / E runner setup: `W` holds at `grant_ready` (between `Granted(W)` and `T3` output, so `AllRed(W)` cannot displace it); East entry causally follows `grant_ready`; W is released only on `siren_enqueued` (after all other shutdown dispatches); separate bounded observer confirms `dequeue_confirmed` (`LaneIn(RequestGreen(W))` in `Alarm`) | E2, P1, P2, P6, P7 | T26 and Alarm rejection; bounded causal test |
 | S15 | East granted while west is already queued, a car stalled at east (issue #3) | `car 1 at 0 from w`, `car 2 at 5000 from e stall`, `car 3 at 7000 from w` | E and W both queue while the lane drains; at 12500 E is granted with W still queued (T24); car 2 never drives in, so E stays green until revoked, `MAX_GREEN` after the later of W's request and E's own `Light(Green)`, and not before; W green, car 3 crosses; E green again after it has left. `MAX_GREEN` starts at E's `Light(E, Green)` (T12a), not at the grant | A1, J3, P1, P2, P3, P4 (both bounds, from E's green) | — |
 
 Across S1–S15, all reachable baseline transitions (with retired v1 `T8`–`T10`
@@ -92,11 +87,12 @@ mapped to M2 `T26` and `T14`/`T19`/`T20`) and Issue #1 deltas `T3b`, `T8a`,
 `T8b`, `T12a`, `T17c`, and `T18c` are covered when Issue #2 runs. Defensive
 transitions (`T3a`, `T5a`, `T7a`–`T7c`, `T16b` unreachable under the two-end
 invariant, `T18`), interleaving-dependent `T16a`, and conditional paths
-(`T12b` vs `T15` in S5/S8, `T21` in S5) are covered by Issue #2 unit and
-transition tests. Planned scenario inputs S12–S14 live below in documentation
-until Issue #2 so `pytest` collection is not affected.
+   (`T12b` vs `T15` in S5/S8, `T21` in S5) are covered by Issue #2 unit and
+   transition tests. The S12–S14 input descriptions are retained below as
+   documentation of the causal tests; their executable tests are collected
+   separately.
 
-#### Planned scenario inputs and scheduling descriptions (Issue #2)
+#### Causal test inputs and scheduling descriptions (Issue #2)
 
 These blocks are self-contained inputs for the `derive-expected-log` oracle
 (together with `SPEC.md`, `TEST.md`, and `tracecheck/README.md`).
@@ -212,7 +208,7 @@ These blocks are self-contained inputs for the `derive-expected-log` oracle
 
 ### Traceability matrix
 
-*Draft.* An X means the scenario exercises the item. For properties, it means
+An X means the scenario exercises the item. For properties, it means
 the scenario challenges the property and the test checks it on the log
 (P1, P2, P6 and P7 are also checked over every whole log).
 
@@ -268,9 +264,9 @@ the scenario challenges the property and the test checks it on the log
 | T26 | | | | | | | X | | X | | | | X | X | |
 
 > **Migration & coverage notes (Issue #1 → Issue #2):**
-> - *Planned status:* Coverage for S12–S14 and migrated S1–S11 is **planned**
->   until Issue #2 implements the new contract; existing S1–S11 expected logs
->   are not modified here.
+> - S12–S14 and the migrated S1–S11 expected logs are part of the final
+>   Issue #2 validation. Their derivation and review evidence is recorded in
+>   `docs/reviews/2026-12-08_issue-5-spec-test.md`.
 > - *Retired v1 transitions:* v1 `T8` (S9) and `T9` (S7) moved to M2 `T26`;
 >   v1 `T10` (S1–S5, S8, S10) moved to M2 `T14`/`T19`/`T20`.
 > - *Conditional (`C`) vs. defensive / untested:* `S5` and `S8` exercise `T12b`
@@ -283,7 +279,9 @@ the scenario challenges the property and the test checks it on the log
 >   and is not claimed as exercised. `T3a`, `T5a`, `T7a`–`T7c`, `T16b`, `T18`
 >   (normal `T6` release delayed until after drain), and M1 `T11` / ignored-input
 >   conformance (since `LaneOut(AllRed)` alone does not prove M1 processed `T11`)
->   are covered by planned Issue #2 unit and transition tests.
+>   are covered by the Issue #2 unit/transition tests and the M1/M2
+>   state-machine review; they are not claimed as deterministic scenario
+>   outcomes unless the matrix marks them.
 > - *Checked on every log vs. challenged:* `P1`, `P2`, `P6`, and `P7` are
 >   checked over **every whole log** by `log_checks.py`; an `X` in the matrix
 >   marks scenarios that specifically **challenge** that property (in particular,
@@ -299,9 +297,9 @@ the scenario challenges the property and the test checks it on the log
 >   whether M2 takes E's refreshed `Request` before or after W's `RequestGreen`);
 >   the `derive-expected-log` session for its migrated expected log confirmed it.
 
-> The rows for S4, S5 and S8 were worked out by hand from M1 and M2. The
-> `derive-expected-log` session must confirm them, citing the transition
-> behind each line of the expected log; correct this matrix if it disagrees.
+> The rows for S4, S5, S8 and S15 were checked against M1 and M2. The
+> expected-log review report records the derivation evidence and the allowed
+> transition orders; the matrix is not a substitute for whole-log checks.
 >
 > Some scenarios challenge a property only weakly. In S1, S2 and S9 only one
 > end is ever active, so P1 and P2 are checked on the log, but nothing
@@ -315,7 +313,7 @@ the scenario challenges the property and the test checks it on the log
 
 ### 3.1 Test architecture
 
-*Draft.*
+The test architecture is:
 - `tests/test_scenarios.py` holds one parametrized test, which runs every
   `scenarios/*.txt`. A scenario with no `*.expected.txt` next to it fails,
   naming the file, rather than being skipped. For each scenario it:
@@ -356,7 +354,7 @@ the scenario challenges the property and the test checks it on the log
 
 ### 3.2 The fake environment
 
-*Draft.* The environment is everything outside the controller. It is fake, and
+The environment is everything outside the controller. It is fake, and
 it is part of the test.
 - **`EndHardware` (one thread per end).** Stands for the sensors and the light
   of one end, and for the line of cars at its stop line.
@@ -408,7 +406,7 @@ it is part of the test.
 
 ### 3.3 Scenario files and expected logs
 
-*Draft.* A scenario file is `scenarios/<id>_<name>.txt` (for example
+A scenario file is `scenarios/<id>_<name>.txt` (for example
 `s1_main.txt`), with one item per line. `#` starts a comment, and the file
 starts with a comment giving the id and what it checks.
 
@@ -446,7 +444,7 @@ car 2 at 5000 from e runs_red 1000
 
 #### Time constants
 
-*Draft.*
+Testing uses the following named values and procedures.
 
 | Name | Value | Kind | Meaning |
 |---|---|---|---|
