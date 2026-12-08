@@ -204,14 +204,23 @@ Keep a traceability matrix (requirement/transition → scenario) in TEST.md.
 
 ### Roles (rotate at least once)
 
-| Role | Owns | Holder (until rotation) | Holder (after rotation) |
-|------|------|-------------------------|-------------------------|
-| Oracle | properties, scenarios, expected logs | | |
-| Controller | decision functions, components, coordinator | | |
-| Test driver | fake hardware, test driver, log, CI | | |
+| Role | Owns | Holder (until rotation, Nov 27 – Dec 5) | Holder (after rotation, Dec 5 – Dec 8) |
+|------|------|-----------------------------------------|----------------------------------------|
+| Oracle | properties, scenarios, expected logs | Rui Martins (v1 SPEC/TEST, S1–S11 baseline) | Lucas Alfonsi (Issue #1 contract & S12–S14 blind oracles, PR #8; peer-reviewed PRs #9, #10, #12) and Margarida Fonseca (S12–S14 oracle review PR #9, S1–S11 migration PR #10, final SPEC/TEST review PR #12); Rui Martins added S15 (PR #11) |
+| Controller | decision functions, components, coordinator | Rui Martins (v1 M1/M2, commits `1df325a`–`8524b85`) | Margarida Fonseca (Issue #2 M1/M2 rewrite & state-machine review, PR #10, `44f7f58`/`6ba55f2`); Rui Martins fixed the Issue #3 P4 `MAX_GREEN` timer epoch in `lane_coordinator.py` (PR #11, `6e2b6fa`) |
+| Test driver | fake hardware, test driver, log, CI | Rui Martins (v1 `hardware.py`, `scenario_runner.py`, `log_checks.py`, CI) | Lucas Alfonsi (Issue #1 controlled-delivery repro harness `test_issue1_repro.py`, PR #8), Margarida Fonseca (Issue #2 direct-sensor `hardware.py` & `test_issue2_protocol.py` causal gates, PR #10), and Rui Martins (Issue #4 `log_checks.py` port & Issue #3 `test_issue3_max_green.py`, PR #11) |
 
-Rotation date: ____ (at least once; suggested after S4 passes). Record each
-change of role in the PR that hands the work over.
+Rotation date: **2026-12-05** (handover after S1–S11 v1 baseline passed at `8524b85`, recorded across PRs #8–#12).
+
+### Contribution and peer-review history
+
+- **Historical baseline on `main` (2026-11-27 – 2026-12-05, `0e4c431`–`8524b85`):** Initial scaffold, v1 SPEC/TEST, S1–S11, and v1 controller/test driver were committed directly by Rui Martins prior to the PR-based workflow (`AGENT_LOG.md` entries 1–14).
+- **PR-based handovers and peer reviews (2026-12-05 – 2026-12-08):**
+  - **PR #8** (Lucas Alfonsi, Issue #1): reproduced both outstanding-grant races and drafted the modeled grant/alarm contract (`AGENT_LOG.md` #15; merged Dec 5 to unblock Issue #2, independently reviewed in `docs/reviews/issue-1-independent-review.md` and peer-reviewed in PR #9).
+  - **PR #9** (Margarida Fonseca, Issue #2 prep): S12–S14 oracle reviews (`AGENT_LOG.md` #16); approved by Lucas Alfonsi and Rui Martins; CI green.
+  - **PR #10** (Margarida Fonseca, Issue #2): M1/M2 protocol rewrite, S1–S11 migration, S12–S14 tests, and M1/M2 review (`AGENT_LOG.md` #17–#19); approved by Lucas Alfonsi and Rui Martins; CI green.
+  - **PR #11** (Rui Martins, Issues #3 & #4): whole-log checker port, S15, and P4 `MAX_GREEN` timer epoch fix (`AGENT_LOG.md` #20–#23); approved by Margarida Fonseca; CI green.
+  - **PR #12** (Margarida Fonseca, Issue #5): finalized `SPEC.md` and `TEST.md` and recorded the S1–S15 review report (`AGENT_LOG.md` #24); changes requested on `cc49b0a` and approved on `9bb4651` by Lucas Alfonsi (`AGENT_LOG.md` #25); CI green.
 
 ---
 
