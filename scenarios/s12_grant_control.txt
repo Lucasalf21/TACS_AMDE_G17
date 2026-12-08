@@ -1,0 +1,7 @@
+# S12: normal grant control and handover with queued requests
+# Verifies: J3, P1, P2, P3, P4; T1, T3, T3b, T6, T8a, T12, T12a, T13, T17, T20, T21, T22, T23, T24
+cross = 10500
+headway = 2000
+car 1 at 0 from w
+car 2 at 5000 from e
+car 3 at 11500 from w

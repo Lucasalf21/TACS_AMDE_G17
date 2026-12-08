@@ -1,31 +1,30 @@
-# S2: platoon west to east, cars arriving while green (J2, P1, P2; adds T4, T5, T19)
-# Derived from SPEC.md (Table 4, M1, M2) and TEST.md 3.2 (headway = 2000, cross = 10500).
-# No time bounds: no SPEC.md property sets a required time in this scenario
-# (no Request from the other end, so no MAX_GREEN; every car leaves, so no CROSS_TIMEOUT).
-In(W, CarWaiting)                       # car 1 at the west stop line, 0 ms
-Out(W, Request)                         # T1 (W: Idle -> Requesting, waiting = 1)
-LaneOut(Granted(W))                     # T12 (C: Free -> Held, holder = W)
-Out(W, Light(Green))                    # T3 (W: Requesting -> Green), ~0 ms
-In(W, CarWaiting)                       # car 2 at the west stop line, 1000 ms: T4 (waiting = 2), no output
-In(W, Entered)                          # car 1 drives in, 2000 ms (green at 0 + headway)
-Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
-LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
-In(W, CarWaiting)                       # car 3 at the west stop line, 3000 ms: T4 (waiting = 2), no output
-In(W, Entered)                          # car 2 drives in, 4000 ms (first in line at 2000 + headway)
-Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
-LaneOut(StartTimer(Cross, 20000))       # T13 (n = 2)   P5: CROSS_TIMEOUT
-In(W, Entered)                          # car 3 drives in, 6000 ms (first in line at 4000 + headway)
-Out(W, CarIn)                           # T6 (waiting = 1: W -> Idle)
-Out(W, Light(Red))                      # T6
-Out(W, Released)                        # T6
-LaneOut(StartTimer(Cross, 20000))       # T13 (n = 3)   P5: CROSS_TIMEOUT
-LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining)
-In(E, Exited)                           # car 1 leaves at the east end, 12500 ms (2000 + cross)
-Out(E, CarOut)                          # T10
-LaneOut(StopTimer(Cross))               # T19 (n 3 -> 2, C stays Draining)
-In(E, Exited)                           # car 2 leaves at the east end, 14500 ms (4000 + cross)
-Out(E, CarOut)                          # T10
-LaneOut(StopTimer(Cross))               # T19 (n 2 -> 1, C stays Draining)
-In(E, Exited)                           # car 3 leaves at the east end, 16500 ms (6000 + cross)
-Out(E, CarOut)                          # T10
-LaneOut(StopTimer(Cross))               # T20 (n = 0), then T22 (queue empty: C -> Free)
+# S2: J2, P1, P2; three-car platoon stays green
+In(W, CarWaiting) # T1
+Out(W, Request) # T1
+LaneIn(Request(W)) # T12
+LaneOut(Granted(W)) # T12
+Out(W, RequestGreen) # T3
+LaneIn(RequestGreen(W)) # T12a
+LaneOut(Light(W, Green)) # T12a
+LaneOut(LightApplied(W, Green)) # T12a
+In(W, CarWaiting) # T4
+LaneIn(Entered(W)) # T13
+LaneOut(StartTimer(Cross, 20000)) # T13
+LaneOut(CarEntered(W)) # T13
+In(W, CarWaiting) # T4
+LaneIn(Entered(W)) # T13
+LaneOut(StartTimer(Cross, 20000)) # T13
+LaneOut(CarEntered(W)) # T5
+LaneIn(Entered(W)) # T13
+LaneOut(StartTimer(Cross, 20000)) # T13
+LaneOut(CarEntered(W)) # T6
+Out(W, RequestRelease) # T6
+LaneOut(StopTimer(MaxGreen)) # T17
+LaneOut(Light(W, Red)) # T17
+LaneOut(LightApplied(W, Red)) # T17
+LaneIn(Exited(E)) # T19
+LaneOut(StopTimer(Cross)) # T19
+LaneIn(Exited(E)) # T19
+LaneOut(StopTimer(Cross)) # T19
+LaneIn(Exited(E)) # T20
+LaneOut(StopTimer(Cross)) # T20

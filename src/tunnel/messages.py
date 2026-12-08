@@ -47,10 +47,9 @@ class EndReport(_Logged):
     """End -> coordinator (the coordinator learns the sender from `FromEnd`)."""
 
     REQUEST = "Request"
-    RELEASED = "Released"
-    CAR_IN = "CarIn"
-    CAR_OUT = "CarOut"
-    VIOLATION = "Violation"
+    REQUEST_GREEN = "RequestGreen"
+    REQUEST_RELEASE = "RequestRelease"
+    VIOLATION = "Violation"  # Legacy baseline-reproduction input.
 
 
 class SirenCommand(_Logged):
@@ -66,12 +65,76 @@ class Timer(_Logged):
 
 @dataclass(frozen=True)
 class Light:
-    """End -> hardware: set this end's light."""
+    """Coordinator -> hardware: set one end's light."""
 
     color: Color
 
     def __str__(self) -> str:
         return f"Light({self.color})"
+
+
+@dataclass(frozen=True)
+class LightAtEnd:
+    """Coordinator -> hardware: set the modeled light at an identified end."""
+
+    end: End
+    color: Color
+
+    def __str__(self) -> str:
+        return f"Light({self.end}, {self.color})"
+
+
+@dataclass(frozen=True)
+class LightApplied:
+    """Coordinator -> end: the modeled light change was committed by M2."""
+
+    color: Color
+
+    def __str__(self) -> str:
+        return f"LightApplied({self.color})"
+
+
+@dataclass(frozen=True)
+class CarEntered:
+    """Coordinator -> end: M2 accepted an entry observed by hardware."""
+
+    reported: bool
+
+    def __str__(self) -> str:
+        suffix = "" if self.reported else ", unreported"
+        return f"CarEntered({self.reported}{suffix})"
+
+
+@dataclass(frozen=True)
+class Entered:
+    """Hardware -> coordinator: an entry observed at an end."""
+
+    end: End
+    reported: bool = True
+
+    def __str__(self) -> str:
+        suffix = "" if self.reported else ", unreported"
+        return f"Entered({self.end}{suffix})"
+
+
+@dataclass(frozen=True)
+class Exited:
+    """Hardware -> coordinator: an exit observed at an end."""
+
+    end: End
+
+    def __str__(self) -> str:
+        return f"Exited({self.end})"
+
+
+@dataclass(frozen=True)
+class Violation:
+    """Coordinator classification of an entry observed at a red light."""
+
+    end: End
+
+    def __str__(self) -> str:
+        return f"Violation({self.end})"
 
 
 @dataclass(frozen=True)
@@ -90,10 +153,20 @@ class ToEnd:
     """Coordinator -> end: a command for one end."""
 
     end: End
-    command: LaneCommand
+    command: LaneCommand | LightApplied | CarEntered
 
     def __str__(self) -> str:
-        return f"{self.command}({self.end})"
+        match self.command:
+            case LaneCommand():
+                return f"{self.command}({self.end})"
+            case LightApplied(color=color):
+                return f"LightApplied({self.end}, {color})"
+            case CarEntered(reported=True):
+                return f"CarEntered({self.end})"
+            case CarEntered(reported=False):
+                return f"CarEntered({self.end}, unreported)"
+            case _:
+                raise AssertionError(f"unknown end command: {self.command!r}")
 
 
 @dataclass(frozen=True)
@@ -137,7 +210,9 @@ class Timeout:
         return f"Timeout({self.timer})"
 
 
-type EndInput = Sensor | LaneCommand
-type EndAction = Light | EndReport
-type LaneInput = FromEnd | Timeout
-type LaneAction = ToEnd | StartTimer | StopTimer | ClearTimer | SirenCommand
+type EndInput = Sensor | LaneCommand | LightApplied | CarEntered
+type EndAction = EndReport
+type LaneInput = FromEnd | Entered | Exited | Timeout
+type LaneAction = (
+    ToEnd | LightAtEnd | Violation | StartTimer | StopTimer | ClearTimer | SirenCommand
+)
