@@ -13,7 +13,17 @@ from enum import Enum, auto
 from typing import assert_never
 
 from tunnel.inbox import POLL, receive, send
-from tunnel.messages import Color, EndInput, Light, Sensor, SirenCommand
+from tunnel.messages import (
+    Color,
+    End,
+    EndInput,
+    Entered,
+    Exited,
+    LaneInput,
+    Light,
+    Sensor,
+    SirenCommand,
+)
 from tunnel.run_context import RunContext
 
 
@@ -83,16 +93,20 @@ type HardwareInput = Light | Arrive | Handover
 class EndHardware:
     """One thread per end."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913, PLR0917
         self,
         config: HardwareConfig,
         inbox: "queue.Queue[HardwareInput]",
         controller: "queue.Queue[EndInput]",
+        coordinator: "queue.Queue[LaneInput]",
+        end: End,
         context: RunContext,
     ) -> None:
         self._config = config
         self._inbox = inbox
         self._controller = controller
+        self._coordinator = coordinator
+        self._end = end
         self._context = context
         self._other: queue.Queue[HardwareInput] | None = None
         self._light = Color.RED
@@ -172,11 +186,14 @@ class EndHardware:
             self._drive_in(car, entry)
         while self._exits and now >= self._exits[0][0]:
             self._exits.popleft()
-            send(self._controller, Sensor.EXITED)
+            send(self._coordinator, Exited(self._end))
 
     def _drive_in(self, car: Arrive, entered_at: float) -> None:
         """The car passes the entry sensor and is handed to the other end's exit."""
-        send(self._controller, Sensor.ENTERED)
+        send(
+            self._coordinator,
+            Entered(self._end, reported=car.fault is not Fault.SNEAKS),
+        )
         if self._other is None:
             raise RuntimeError("hardware not connected to the other end")
         send(self._other, Handover(car.car, entered_at, stuck=car.fault is Fault.STUCK))
