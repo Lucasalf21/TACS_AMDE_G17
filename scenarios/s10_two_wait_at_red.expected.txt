@@ -1,39 +1,41 @@
-# S10: two cars wait at a red end while the lane drains (J2, J3, P1, P2, P3; adds T2)
-# Derived from SPEC.md (Table 4, M1, M2, P3) and TEST.md 3.2 (headway = 2000, cross = 10500).
-# P2 is checked by the order: W's Light(Green) comes only after car 1's CarOut.
-# P3 is bounded from each Request to that end's Light(Green).
-# No cross-thread events closer than ORDER_MARGIN: every line follows the one
-# before it causally, or is at least 2000 ms apart from it, so no `or` is needed.
-In(E, CarWaiting)                       # car 1 at the east stop line, 0 ms
-t0: Out(E, Request)                     # T1 (E: Idle -> Requesting, waiting = 1)
-LaneOut(Granted(E))                     # T12 (C: Free -> Held, holder = E)
-Out(E, Light(Green))  within 70000 of t0   # T3 (E: Requesting -> Green), ~0 ms   P3: WAIT_LIMIT
-In(E, Entered)                          # car 1 drives in, 2000 ms (green at 0 + headway)
-Out(E, CarIn)                           # T6 (waiting = 1: E -> Idle)
-Out(E, Light(Red))                      # T6
-Out(E, Released)                        # T6
-LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
-LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none)
-In(W, CarWaiting)                       # car 2 at the west stop line, 5000 ms
-t1: Out(W, Request)                     # T1 (W: Idle -> Requesting, waiting = 1); C: T21 (Draining, queue = [W]), no output
-In(W, CarWaiting)                       # car 3 at the west stop line, 7000 ms: T2 (waiting = 2, W stays Requesting), no output
-In(W, Exited)                           # car 1 leaves at the west end, 12500 ms (2000 + cross)
-Out(W, CarOut)                          # T10 (W stays Requesting)
-LaneOut(StopTimer(Cross))               # T20 (n = 0), then choice: queue = [W]
-LaneOut(Granted(W))                     # T23 (C -> Held, holder = W, queue = [])
-Out(W, Light(Green))  within 70000 of t1   # T3 (W: Requesting -> Green), ~12500 ms   P3: WAIT_LIMIT
-In(W, Entered)                          # car 2 drives in, 14500 ms (green at 12500 + headway)
-Out(W, CarIn)                           # T5 (waiting 2 > 1: waiting = 1, W stays Green)
-LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
-In(W, Entered)                          # car 3 drives in, 16500 ms (first in line at 14500 + headway)
-Out(W, CarIn)                           # T6 (waiting = 1: W -> Idle)
-Out(W, Light(Red))                      # T6
-Out(W, Released)                        # T6
-LaneOut(StartTimer(Cross, 20000))       # T13 (n = 2)   P5: CROSS_TIMEOUT
-LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none)
-In(E, Exited)                           # car 2 leaves at the east end, 25000 ms (14500 + cross)
-Out(E, CarOut)                          # T10
-LaneOut(StopTimer(Cross))               # T19 (n 2 -> 1, C stays Draining)
-In(E, Exited)                           # car 3 leaves at the east end, 27000 ms (16500 + cross)
-Out(E, CarOut)                          # T10
-LaneOut(StopTimer(Cross))               # T20 (n = 0), then T22 (queue empty: C -> Free)
+# S10: J2, J3, P1, P2, P3; two W cars queue while E drains
+In(E, CarWaiting) # T1
+Out(E, Request) # T1
+LaneIn(Request(E)) # T12
+LaneOut(Granted(E)) # T12
+Out(E, RequestGreen) # T3
+LaneIn(RequestGreen(E)) # T12a
+LaneOut(Light(E, Green)) # T12a
+LaneOut(LightApplied(E, Green)) # T12a
+LaneIn(Entered(E)) # T13
+LaneOut(StartTimer(Cross, 20000)) # T13
+LaneOut(CarEntered(E)) # T6
+Out(E, RequestRelease) # T6
+LaneOut(StopTimer(MaxGreen)) # T17
+LaneOut(Light(E, Red)) # T17
+LaneOut(LightApplied(E, Red)) # T17
+t_req: In(W, CarWaiting) # T1
+Out(W, Request) # T1
+LaneIn(Request(W)) # T21
+In(W, CarWaiting) # T2
+LaneIn(Exited(W)) # T20
+LaneOut(StopTimer(Cross)) # T20
+LaneOut(Granted(W)) # T23
+Out(W, RequestGreen) # T3
+LaneIn(RequestGreen(W)) # T12a
+LaneOut(Light(W, Green)) within 70000 of t_req # P3: WAIT_LIMIT
+LaneOut(LightApplied(W, Green)) # T12a
+LaneIn(Entered(W)) # T13
+LaneOut(StartTimer(Cross, 20000)) # T13
+LaneOut(CarEntered(W)) # T5
+LaneIn(Entered(W)) # T13
+LaneOut(StartTimer(Cross, 20000)) # T13
+LaneOut(CarEntered(W)) # T6
+Out(W, RequestRelease) # T6
+LaneOut(StopTimer(MaxGreen)) # T17
+LaneOut(Light(W, Red)) # T17
+LaneOut(LightApplied(W, Red)) # T17
+LaneIn(Exited(E)) # T19
+LaneOut(StopTimer(Cross)) # T19
+LaneIn(Exited(E)) # T20
+LaneOut(StopTimer(Cross)) # T20

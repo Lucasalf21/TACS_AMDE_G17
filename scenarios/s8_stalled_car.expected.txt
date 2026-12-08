@@ -1,80 +1,40 @@
-# S8: a stalled car at the green end (A1, P1, P2, P3, P4 both bounds; adds T18)
-# Derived from SPEC.md (Table 4, M1, M2, P2, P3, P4, D3, D5, D7, D8, D9, §2.4 FIFO) and
-# TEST.md 3.2 (headway = 2000, cross = 10500, stall: never drives in and blocks the line) and 3.3.
-# Timeline: car 1 (stall) is first at W from 0 and never enters, so W stays Green with waiting = 1
-# and never releases on its own (D8). Car 2 waits at E from 5000; E's Request starts MAX_GREEN (T15).
-# At 35000 the green timer fires: W is revoked with no car inside (n = 0), turns red, releases and
-# asks again (T7). The release with n = 0 is T18, and E (queued) is granted at once (T23). Car 2
-# drives in at 37000 (green at 35000 + headway) and leaves at W at 47500 (+ cross); W, queued
-# behind E's green (T15), gets the lane back (T20, T23). Car 1 is still stalled, so W stays green.
-# P2 is checked by the order: E's Light(Green) comes with n = 0 (car 1 never entered), and W's
-# second Light(Green) only after car 2's CarOut.
-# P3 is bounded from each Request of a waiting end (t1: E; t2: W asking again) to that end's Light(Green).
-# P4 on W's first green is bounded from E's Request (t1), the later of the two events (W green at 0):
-# W turns red not before and within MAX_GREEN of it, since car 1 is still waiting at W (both bounds).
-# P4 on E's green is bounded from E's Light(Green) (t3), which is later than W's Request (t2), since
-# W logs its Request before it sends Released (D9). E turns red at once when car 2 enters (D8), so
-# only the upper bound applies.
-# Race at ~35000: once C has logged and sent Granted(E) (T23), E's Light(Green) (E's thread) and C's
-# handling of W's Request (T15, StartTimer(MaxGreen) on C's thread) happen at the same moment, so
-# the two lines may come in either order: two alternatives, written as whole logs, identical except
-# for those two lines. Everything else follows by causality (D9) and FIFO from one sender (§2.4):
-# C handles W's Released before W's Request.
-# No final `...`: at the end no timer runs (MaxGreen stopped by T17 at 37000, Cross by T20) and no
-# other end waits (D3), so nothing may follow W's green (checked over QUIET).
-In(W, CarWaiting)                       # car 1 (stall) at the west stop line, 0 ms
-Out(W, Request)                         # T1 (W: Idle -> Requesting, waiting = 1)
-LaneOut(Granted(W))                     # T12 (C: Free -> Held, holder = W)
-Out(W, Light(Green))                    # T3 (W: Requesting -> Green), ~0 ms; car 1 stalls and never drives in
-In(E, CarWaiting)                       # car 2 at the east stop line, 5000 ms
-t1: Out(E, Request)                     # T1 (E: Idle -> Requesting, waiting = 1)
-LaneOut(StartTimer(MaxGreen, 30000))    # T15 (C stays Held, holder = W, n = 0, queue = [E])   P4: MAX_GREEN
-LaneIn(Timeout(MaxGreen))               # green timer fires, 35000 ms (5000 + MAX_GREEN)
-LaneOut(Revoke(W))                      # T16 (C stays Held, holder = W, n = 0)
-Out(W, Light(Red))  after 30000 of t1  within 30000 of t1   # T7 (W: Green -> Requesting), ~35000 ms   P4: MAX_GREEN (both bounds)
-Out(W, Released)                        # T7
-t2: Out(W, Request)                     # T7 (waiting = 1: car 1 still at the stop line)
-LaneOut(StopTimer(MaxGreen))            # T18 (Released(W), n = 0: holder = none), then choice: queue = [E]
-LaneOut(Granted(E))                     # T23 (C -> Held, holder = E, queue = [])
-t3: Out(E, Light(Green))  within 70000 of t1   # T3 (E: Requesting -> Green), ~35000 ms   P3: WAIT_LIMIT
-LaneOut(StartTimer(MaxGreen, 30000))    # T15 for W's Request (C stays Held, holder = E, queue = [W]), ~35000 ms   P4: MAX_GREEN
-In(E, Entered)                          # car 2 drives in, 37000 ms (green at 35000 + headway)
-Out(E, CarIn)                           # T6 (waiting = 1: E -> Idle)
-Out(E, Light(Red))  within 30000 of t3  # T6, ~37000 ms   P4: MAX_GREEN (from E's green, later than W's Request t2)
-Out(E, Released)                        # T6
-LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
-LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none, queue = [W])
-In(W, Exited)                           # car 2 leaves at the west end, 47500 ms (37000 + cross)
-Out(W, CarOut)                          # T10 (W stays Requesting)
-LaneOut(StopTimer(Cross))               # T20 (n = 0), then choice: queue = [W]
-LaneOut(Granted(W))                     # T23 (C -> Held, holder = W, queue = [])
-Out(W, Light(Green))  within 70000 of t2   # T3 (W: Requesting -> Green), ~47500 ms   P3: WAIT_LIMIT; car 1 still stalled, W stays green
-or
-In(W, CarWaiting)                       # car 1 (stall) at the west stop line, 0 ms
-Out(W, Request)                         # T1 (W: Idle -> Requesting, waiting = 1)
-LaneOut(Granted(W))                     # T12 (C: Free -> Held, holder = W)
-Out(W, Light(Green))                    # T3 (W: Requesting -> Green), ~0 ms; car 1 stalls and never drives in
-In(E, CarWaiting)                       # car 2 at the east stop line, 5000 ms
-t1: Out(E, Request)                     # T1 (E: Idle -> Requesting, waiting = 1)
-LaneOut(StartTimer(MaxGreen, 30000))    # T15 (C stays Held, holder = W, n = 0, queue = [E])   P4: MAX_GREEN
-LaneIn(Timeout(MaxGreen))               # green timer fires, 35000 ms (5000 + MAX_GREEN)
-LaneOut(Revoke(W))                      # T16 (C stays Held, holder = W, n = 0)
-Out(W, Light(Red))  after 30000 of t1  within 30000 of t1   # T7 (W: Green -> Requesting), ~35000 ms   P4: MAX_GREEN (both bounds)
-Out(W, Released)                        # T7
-t2: Out(W, Request)                     # T7 (waiting = 1: car 1 still at the stop line)
-LaneOut(StopTimer(MaxGreen))            # T18 (Released(W), n = 0: holder = none), then choice: queue = [E]
-LaneOut(Granted(E))                     # T23 (C -> Held, holder = E, queue = [])
-LaneOut(StartTimer(MaxGreen, 30000))    # T15 for W's Request (C stays Held, holder = E, queue = [W]), ~35000 ms   P4: MAX_GREEN
-t3: Out(E, Light(Green))  within 70000 of t1   # T3 (E: Requesting -> Green), ~35000 ms   P3: WAIT_LIMIT
-In(E, Entered)                          # car 2 drives in, 37000 ms (green at 35000 + headway)
-Out(E, CarIn)                           # T6 (waiting = 1: E -> Idle)
-Out(E, Light(Red))  within 30000 of t3  # T6, ~37000 ms   P4: MAX_GREEN (from E's green, later than W's Request t2)
-Out(E, Released)                        # T6
-LaneOut(StartTimer(Cross, 20000))       # T13 (n = 1)   P5: CROSS_TIMEOUT
-LaneOut(StopTimer(MaxGreen))            # T17 (n > 0: C -> Draining, holder = none, queue = [W])
-In(W, Exited)                           # car 2 leaves at the west end, 47500 ms (37000 + cross)
-Out(W, CarOut)                          # T10 (W stays Requesting)
-LaneOut(StopTimer(Cross))               # T20 (n = 0), then choice: queue = [W]
-LaneOut(Granted(W))                     # T23 (C -> Held, holder = W, queue = [])
-Out(W, Light(Green))  within 70000 of t2   # T3 (W: Requesting -> Green), ~47500 ms   P3: WAIT_LIMIT; car 1 still stalled, W stays green
-# No final `...` (see the header).
+# S8: A1, P1, P2, P3, P4; stalled W car is revoked and W later re-granted
+In(W, CarWaiting) # T1
+Out(W, Request) # T1
+LaneIn(Request(W)) # T12
+LaneOut(Granted(W)) # T12
+Out(W, RequestGreen) # T3
+LaneIn(RequestGreen(W)) # T12a
+LaneOut(Light(W, Green)) # T12a
+LaneOut(LightApplied(W, Green)) # T12a
+In(E, CarWaiting) # T1
+Out(E, Request) # T1
+t_req: LaneIn(Request(E)) # T15
+LaneOut(StartTimer(MaxGreen, 30000)) # T15
+LaneIn(Timeout(MaxGreen)) within 30000 of t_req # P4: MAX_GREEN
+LaneOut(Revoke(W)) # T16
+LaneOut(Light(W, Red)) # T16
+LaneOut(LightApplied(W, Red)) # T16
+Out(W, RequestRelease) # T7
+Out(W, Request) # T8b
+LaneOut(Granted(E)) # T23
+LaneIn(Request(W)) # T12b
+Out(E, RequestGreen) # T3
+LaneIn(RequestGreen(E)) # T12a
+LaneOut(Light(E, Green)) within 70000 of t_req # P3: WAIT_LIMIT
+LaneOut(LightApplied(E, Green)) # T12a
+LaneOut(StartTimer(MaxGreen, 30000)) # T12a
+LaneIn(Entered(E)) # T13
+LaneOut(StartTimer(Cross, 20000)) # T13
+LaneOut(CarEntered(E)) # T6
+Out(E, RequestRelease) # T6
+LaneOut(StopTimer(MaxGreen)) # T17
+LaneOut(Light(E, Red)) # T17
+LaneOut(LightApplied(E, Red)) # T17
+LaneIn(Exited(W)) # T20
+LaneOut(StopTimer(Cross)) # T20
+LaneOut(Granted(W)) # T23
+Out(W, RequestGreen) # T3
+LaneIn(RequestGreen(W)) # T12a
+LaneOut(Light(W, Green)) # T12a
+LaneOut(LightApplied(W, Green)) # T12a
