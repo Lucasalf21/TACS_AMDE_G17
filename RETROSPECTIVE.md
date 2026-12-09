@@ -2,30 +2,7 @@
 
 > Short and personal (assignment, section 5). Written by us, not by an agent.
 
-<!--
-HOW TO FILL THIS IN (delete every comment like this one before merging)
-
-- Target length: about 2 pages in total. Short paragraphs or bullets.
-- Every claim should point to evidence: AGENT_LOG.md entry (#n), a PR (#n),
-  a commit, or a report in docs/reviews/. Facts and links to pick from:
-  docs/retrospective/evidence.md.
-- Shared sections (everything except "Personal reflections") are written
-  together and read by all three before merging.
-- Each personal reflection is written by its owner only.
-- Finish with a PR "Closes #7", reviewed by another member, CI green.
--->
-
 ## What worked well
-
-<!--
-2–4 points. For each: what we did → a concrete example → why it helped.
-Candidates (see evidence.md "What worked"):
-- independent oracles (derive-expected-log) finding spec/coverage gaps
-  (S4/T2 #9 → S10 #11; S15/P4 lower bound #21 → #23)
-- REPEAT=n runs exposing timing/test-environment bugs (#10)
-- pure decision functions + review-state-machine reports (#18, #19)
-- controlled delivery to reproduce the issue #1 race (#15, PR #8)
--->
 
 - **Independent oracles found gaps that the passing tests did not.** Expected logs drafted by `derive-expected-log` sessions that had not seen the code found real gaps:
   - **S4/T2:** S4's oracle showed that S4 never reaches T2, though TEST.md said it did (#9). We added S10 to test T2 on its own rather than change S4's reviewed log (#11).
@@ -43,16 +20,6 @@ Candidates (see evidence.md "What worked"):
 
 ## What did not work
 
-<!--
-2–4 points. For each: what went wrong → how/when we found out → cost.
-Candidates (see evidence.md "What did not work"):
-- the outstanding-grant race passed S1–S11 and all reviews (issue #1)
-- whole-log checks passing vacuously after the log format changed (#22)
-- baseline committed to main without PRs; roles recorded late (issue #6)
-- timing bounds holding only by scheduling delay in Python (#21, #23)
-- large race oracles (S5, 1475 lines) because tracecheck has only whole-log `or` (#9)
--->
-
 - **The outstanding-grant race passed S1–S11 and every review (issue #1).** No scenario put a grant in flight at the moment of a violation. The race was found by audit, not by a test. Fixing it needed a protocol redesign across PRs #8–#10 and new expected logs for all of S1–S11 (#19). This was the most expensive gap in the project.
 
 - **Whole-log checks passed vacuously after the log format changed (#22).** PR #10 changed `Out(W, Light(Green))` to `LaneOut(Light(W, Green))`. After that, the old P1/P2/P6/P7 checks matched no line at all, and they still "passed" on main. A checker that found nothing looked the same as a checker that passed. We only noticed by counting the line kinds in the actual logs. We then rewrote `log_checks.py` to replay M2's `LaneIn`/`LaneOut` lines, and 14 of its 19 tests failed before the fix.
@@ -65,39 +32,18 @@ Candidates (see evidence.md "What did not work"):
 
 ## What we would improve
 
-<!--
-One bullet per problem above, each a concrete change we would make next time,
-e.g. "PRs and reviews from the first commit", "a test that the checker
-finds at least one line of each kind", "a scenario with a message in flight
-at every fault", "assign and rotate roles explicitly at kickoff".
--->
-
 - **A scenario with a message in flight at every fault.** For each alarm path (violation, stuck car), we would add one scenario where a grant is still in flight when the fault happens.
 - **A test that the checker finds at least one line of each kind it checks.** Run on a real log, so a format change fails loudly instead of passing silently.
-- **PRs and reviews from the first commit, baseline included, and no self-merges.** We would also assign roles and the rotation date at kickoff and record them in GUIDELINES.md then.
+- **PRs and reviews from the first commit, baseline included, and no self-merges.** Following the airlock model, starting with a scaffolding PR for CI, logging, and the baseline workflow — and assigning roles and the rotation date in `GUIDELINES.md` at kickoff — would have caught design and integration issues earlier.
 - **Test every lower time bound with a controllable clock from the start.** For each bound, we would check where the timer's epoch is read relative to the log line the property counts from, instead of trusting `REPEAT` runs. P5 has the same shape and was left as specified (#23).
 - **Race scenarios with one race each.** We would keep all other events further apart than `ORDER_MARGIN`, so each `or` stays small. `tracecheck/` cannot be changed, so the fix has to be in how scenarios are designed.
 
-
-- **PRs and reviews from the first commit:** Following the airlock model, we should have started with a single scaffolding PR to establish CI, logging, and the baseline workflow before branching into features. This would have caught integration issues earlier.
-
 ## Collaboration between people and agents
-
-<!--
-- How work was split: roles before/after the 2026-12-05 rotation
-  (GUIDELINES.md "Roles"), who used which tool/model (AGENT_LOG "Tool" column).
-- How a typical task ran: spec → scenario + expected log (separate session)
-  → agent implements → one command → review-state-machine → PR review.
-- Who decided what: examples where the agent proposed and we decided, and
-  where the agent changed our mind (#1, #2, #14).
-- How peer review of agent output worked across members (PR #9, #10, #12).
-- Honest assessment: what the agents were good/bad at for this project.
--->
 
 **Roles.**
 - **Lucas** reproduced the issue #1 race and drafted the new grant/alarm contract with blind S12–S14 oracles (#15, PR #8). Later he reviewed PR #12 and recorded the roles and review history (#25, PR #13).
 - **Margarida** reviewed the S12–S14 oracles (#16, PR #9), rewrote M1/M2 for issue #2 and migrated S1–S11 (#17–#19, PR #10), and finalized SPEC/TEST (#24, PR #12).
-- **Rui** baseline and did issues #3 and #4: the checker port, S15 and the P4 epoch fix (#20–#23, PR #11).
+- **Rui** built the v1 baseline and did issues #3 and #4: the checker port, S15 and the P4 epoch fix (#20–#23, PR #11).
 
 Each of us used a different tool:
 - **Rui:** Claude Code with Claude Opus 5.5.
@@ -151,14 +97,6 @@ Some structural code bugs were caught by tools, such as the `review-state-machin
 
 ## Personal reflections
 
-<!--
-Each student, ~1 paragraph (150–250 words), first person, answering:
-1. A decision I made (cite the entry/PR/commit).
-2. How I verified it was right (test, review, repeated runs, ...).
-3. What I would do differently.
-Optionally: what I learned about supervising agents.
--->
-
 ### Rui Martins
 
 My clearest decision in this project was choosing when to start the `MAX_GREEN` timer in M2. Version 1 started the epoch at the grant, before `Light(E, Green)` was logged, which meant P4's lower bound would only hold through GIL scheduling delay, meaning it was never guaranteed.
@@ -167,11 +105,17 @@ When the `derive-expected-log` session for S15 flagged this, the agent proposed 
   1. keep the epoch at the grant
   2. move it to after the transition was logged.
   
-After consideration, I chose the first option because the SPEC measures P4 from when the green light is applied and the log line is the only observable proxy for that moment.
+After consideration, I chose the second option because the SPEC measures P4 from when the green light is applied and the log line is the only observable proxy for that moment.
 
 What I would do differently: start with PRs from the very first commit. The baseline went straight to main, which meant I was the only reviewer of the initial protocol design. With the use of PRs, some of the issues detected later on might have been caught earlier.
 
 ### Lucas Alfonsi
+
+My main decision was how to resolve the Issue #1 outstanding-grant race (`AGENT_LOG.md` #15, PR #8). Instead of patching the v1 protocol with timing delays or extra checks in `EndController`, I moved modeled light ownership and entry/exit classification into `LaneCoordinator` (M2) and split lane activation into `Granted` → `RequestGreen` → `Light(Green)` (D12, D14). That gave us a single serialization point where an in-flight grant cannot turn a light green once `Alarm` latches or while cars are still inside.
+
+To verify the problem and the fix, I first reproduced both v1 failure orders (green before alarm and green after alarm) 10/10 with controlled inbox delivery in `tests/test_issue1_repro.py` ([baseline evidence](docs/reviews/issue-1-baseline-repro.md)). I then had blind S12–S14 expected logs derived without code access and checked the contract through an independent review ([independent review](docs/reviews/issue-1-independent-review.md)), before reviewing Margarida's Issue #2 implementation (PRs #9–#10) and Issue #5 finalization (PR #12, `AGENT_LOG.md` #25).
+
+Next time, I would not self-merge a design PR like PR #8 without a teammate's GitHub review, and I would record role handovers and `✗` entries as we go rather than backfilling them in PR #13. Supervising agents also showed me that passing tests do not catch framing or citation errors: I had to check the repro harness myself to correct a physical-actuation claim (`cd1656c`), reject a fresh-arrival S14 draft (`24f05f0`), and verify PR #12's file references directly against the repository tree (`9bb4651`).
 
 ### Margarida Fonseca
 
