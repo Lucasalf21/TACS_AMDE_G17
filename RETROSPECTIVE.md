@@ -105,7 +105,7 @@ When the `derive-expected-log` session for S15 flagged this, the agent proposed 
   1. keep the epoch at the grant
   2. move it to after the transition was logged.
   
-After consideration, I chose the second option because the SPEC measures P4 from when the green light is applied and the log line is the only observable proxy for that moment.
+After consideration, I chose the first option because the SPEC measures P4 from when the green light is applied and the log line is the only observable proxy for that moment.
 
 What I would do differently: start with PRs from the very first commit. The baseline went straight to main, which meant I was the only reviewer of the initial protocol design. With the use of PRs, some of the issues detected later on might have been caught earlier.
 
