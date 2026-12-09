@@ -20,6 +20,7 @@ Based on the reference architecture of the airlock worked example
 | [RETROSPECTIVE.md](RETROSPECTIVE.md) | retrospective (end of project) |
 | [docs/assignment/](docs/assignment/) | assignment statement and kickoff slides |
 | [docs/reviews/](docs/reviews/) | state machine conformance reviews |
+| [docs/retrospective/](docs/retrospective/) | evidence (entries, PRs, commits) for the retrospective |
 
 ## Layout
 
