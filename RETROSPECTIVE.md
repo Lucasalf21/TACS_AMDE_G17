@@ -99,11 +99,11 @@ Some structural code bugs were caught by tools, such as the `review-state-machin
 
 ### Rui Martins
 
-My clearest decision in this project was choosing when to start the `MAX_GREEN` timer in M2. Version 1 started the epoch at the grant, before `Light(E, Green)` was logged, which meant P4's lower bound would only hold through GIL scheduling delay, meaning it was never guaranteed.
+My clearest decision in this project was choosing when to start the `MAX_GREEN` timer in M2. Version 1 started the epoch at the grant, before `Light(E, Green)` was logged, which meant P4's lower bound would only hold through scheduling delay, meaning it was never guaranteed.
 
 When the `derive-expected-log` session for S15 flagged this, the agent proposed two options:
-  1. keep the epoch at the grant
-  2. move it to after the transition was logged.
+  1. move the epoch to after the transition is logged
+  2. keep the epoch where it is and move P4's lower bound to another log line
   
 After consideration, I chose the first option because the SPEC measures P4 from when the green light is applied and the log line is the only observable proxy for that moment.
 
