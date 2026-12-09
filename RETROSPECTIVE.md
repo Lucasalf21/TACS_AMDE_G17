@@ -174,3 +174,23 @@ What I would do differently: start with PRs from the very first commit. The base
 ### Lucas Alfonsi
 
 ### Margarida Fonseca
+
+My main contribution was the Issue #2 protocol change and the migration from
+the v1 controller to the final M1/M2 model. I reviewed the S12–S14 oracle
+proposals in PR #9, implemented the direct sensor and modeled-light protocol
+in PR #10, and then derived the S1–S11 expected logs independently
+(AGENT_LOG #16–#19). During the state-machine review, I found that M1
+accepted `LightApplied` messages with the wrong color in T3b, T8a and T8b.
+The guards were corrected and covered by regression tests before PR #10 was
+accepted (`6ba55f2`).
+
+The most important lesson was that a passing scenario is not enough to prove
+the protocol. The causal gates in S13/S14 had to distinguish M2's atomic
+serialization from asynchronous hardware dispatch, and the expected logs
+had to be derived from the specification rather than from implementation
+output. I also learned that documentation needs the same review discipline as
+code: my first Issue #5 documentation patch contained stale citations and
+coverage claims, which Lucas caught during PR review and I corrected in
+`9bb4651` (AGENT_LOG #24–#25). Next time I would keep the traceability and
+review-evidence table updated continuously instead of reconciling it at the
+end.
